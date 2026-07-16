@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.tonelab/schema/plan-1.0.0.json",
+  "title": "ToneLab deterministic remix plan",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "artifact_type",
+    "artifact_id",
+    "analysis_artifact_id",
+    "graph_artifact_id",
+    "source_fingerprint",
+    "seed",
+    "requested_duration",
+    "rendered_duration",
+    "parameters",
+    "decisions",
+    "render"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0.0"},
+    "artifact_type": {"const": "plan"},
+    "artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "analysis_artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "graph_artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "source_fingerprint": {"type": "object"},
+    "seed": {"type": "integer"},
+    "requested_duration": {"type": "number", "exclusiveMinimum": 0},
+    "rendered_duration": {"type": "number", "exclusiveMinimum": 0},
+    "parameters": {"type": "object"},
+    "decisions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["step", "beat_index", "source_start", "source_duration", "output_start", "decision_after", "next_beat", "branch_probability", "render"],
+        "properties": {
+          "step": {"type": "integer", "minimum": 0},
+          "beat_index": {"type": "integer", "minimum": 0},
+          "source_start": {"type": "number", "minimum": 0},
+          "source_duration": {"type": "number", "exclusiveMinimum": 0},
+          "output_start": {"type": "number", "minimum": 0},
+          "decision_after": {"enum": ["sequential", "jump", "restart_fallback"]},
+          "next_beat": {"type": "integer", "minimum": 0},
+          "branch_probability": {"type": "number", "minimum": 0, "maximum": 1},
+          "edge_score": {"type": ["number", "null"]}
+          ,"render": {
+            "type": "object",
+            "required": ["source_start_sample", "source_end_sample", "output_start_sample", "output_end_sample", "crossfade_samples"]
+          }
+        }
+      }
+    },
+    "render": {
+      "type": "object",
+      "required": ["sample_rate", "channels", "sample_count", "source_fingerprint_verified"],
+      "properties": {
+        "sample_rate": {"type": "integer", "minimum": 1},
+        "channels": {"type": "integer", "minimum": 1},
+        "sample_count": {"type": "integer", "minimum": 1},
+        "source_fingerprint_verified": {"type": "boolean"}
+      }
+    }
+  }
+}

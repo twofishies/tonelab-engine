@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.tonelab/schema/graph-1.0.0.json",
+  "title": "ToneLab beat-transition graph",
+  "type": "object",
+  "required": ["schema_version", "beat_count", "parameters", "similarity", "beats", "edges", "statistics", "warnings"],
+  "properties": {
+    "schema_version": {"enum": ["1.0.0", "1.1.0"]},
+    "artifact_type": {"const": "graph"},
+    "artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "analysis_artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "source_fingerprint": {"type": "object"},
+    "beat_count": {"type": "integer", "minimum": 2},
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["index", "candidate_jumps"],
+        "properties": {"candidate_jumps": {"type": "array"}}
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "target", "type", "score"],
+        "properties": {
+          "source": {"type": "integer", "minimum": 0},
+          "target": {"type": "integer", "minimum": 0},
+          "type": {"enum": ["sequential", "jump"]},
+          "score": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"const": "1.1.0"}}},
+      "then": {"required": ["artifact_type", "artifact_id", "analysis_artifact_id", "source_fingerprint"]}
+    }
+  ]
+}
+

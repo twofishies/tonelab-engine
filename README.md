@@ -1,0 +1,114 @@
+# ToneLab Engine
+
+ToneLab is a fully local, inspectable analogue of the parts of Echo Nest audio
+analysis used by Infinite/Eternal Jukebox. It finds beats and onset-bounded
+segments, extracts beat-synchronous musical descriptors, builds a graph of
+plausible non-sequential jumps, and renders deterministic remixes. It does not
+use Spotify, a cloud service, or a remote model.
+
+This is an honest Phase 1/2 MVP, not an Echo Nest clone. The rhythm tracker and
+bar inference are deliberately lightweight heuristics. The generated JSON
+keeps raw, human-readable features and records all graph tuning parameters so
+quality failures can be investigated rather than hidden.
+
+## Setup
+
+Python 3.11 or newer is required. A dedicated virtual environment is strongly
+recommended.
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+python -m pip install -e ".[dev]"
+```
+
+`soundfile` uses its bundled libsndfile on normal pip installations and can
+decode common WAV/FLAC/OGG files and MP3 on current builds. If a particular
+MP3 codec is unavailable, convert it locally with ffmpeg first.
+
+## Reproducible workflow
+
+```bash
+tonelab analyze "samples/10 Violently Happy.mp3" --out analysis.json
+tonelab build-graph analysis.json --out graph.json
+tonelab render-remix "samples/10 Violently Happy.mp3" analysis.json graph.json \
+  --minutes 10 --seed 42 --out remix.wav --plan-out jump-plan.json
+tonelab diagnostics "samples/10 Violently Happy.mp3" analysis.json graph.json \
+  --out-dir diagnostics
+tonelab compare-beats analysis.json 32 104
+tonelab audition "samples/10 Violently Happy.mp3" analysis.json graph.json \
+  --best 5 --median 5 --worst 5 --out-dir auditions
+tonelab validate analysis.json graph.json
+```
+
+Rhythm backend and override examples:
+
+```bash
+# Direct downbeat decoding when a compatible local madmom install is present
+tonelab analyze song.wav --rhythm-backend madmom --out analysis-madmom.json
+
+# Essentia multifeature beats with ToneLab's meter-phase inference
+tonelab analyze song.wav --rhythm-backend essentia --out analysis-essentia.json
+
+# Exact manual grid: 123 BPM, 4/4, first downbeat at 0.2786 seconds
+tonelab analyze song.wav --tempo 123 --meter 4 --first-downbeat 0.2786 \
+  --out analysis-overridden.json
+
+# Compare installed backends; unavailable optional packages are reported cleanly
+tonelab compare-rhythm song.wav --out rhythm-comparison.json
+```
+
+The built-in backend is always available. The optional madmom adapter uses its
+RNN downbeat activations and DBN decoder for 3/4 and 4/4; madmom is old and may
+require a separate compatible Python environment, especially on Windows. The
+optional Essentia adapter uses `RhythmExtractor2013(method="multifeature")` at
+the required 44.1 kHz and then applies ToneLab's meter heuristic because
+Essentia's documented meter estimator is experimental. Neither adapter silently
+falls back. See the official [madmom downbeat documentation](https://madmom.readthedocs.io/en/latest/modules/features/downbeats.html)
+and [Essentia RhythmExtractor2013 reference](https://essentia.upf.edu/reference/std_RhythmExtractor2013.html).
+
+The same commands work without installation via `python -m tonelab`.
+
+Output files are never silently replaced. Add `--force` to an artifact-producing
+command when replacement is intentional. Rendering verifies that the decoded
+input PCM matches the fingerprint stored by analysis; the explicit
+`--allow-source-mismatch` escape hatch is intended only for investigated codec
+or source substitutions.
+
+Useful graph controls include `--threshold`, `--target-branches`,
+`--min-separation`, `--reverse-only`, and `--allow-meter-mismatch`. With no
+explicit threshold, the builder chooses an auditable threshold that approaches
+the requested average jump density while retaining per-source caps.
+
+## Outputs
+
+- `analysis.json`: track metadata, bars, beats, optional tatums/sections,
+  onset-bounded segments, raw beat descriptors, decoded-PCM fingerprint, and a
+  canonical semantic artifact ID.
+- `graph.json`: sequential edges, scored jump edges, formula/normalisation
+  metadata, diagnostics, graph statistics, and its bound analysis artifact ID.
+- New analyses store versioned 80 ms entry/exit descriptors. Graph jump distance
+  blends 80% whole-beat similarity with 20% directional source-exit to
+  target-entry boundary compatibility.
+- `jump-plan.json`: deterministic edit decision list with source and output
+  times, concrete sample placement, and bound analysis/graph IDs.
+- `remix.wav`: beat-synchronous local render with a short equal-power
+  crossfade at every boundary.
+- diagnostics: beat click track, waveform/beat plot, beat similarity matrix,
+  self-similarity plot, branch-distance histogram, and machine-readable report.
+- `auditions/`: selected or ranked context WAVs plus a canonical manifest with
+  every score component and exact source ranges, and an editable five-point
+  listening-ratings template bound to the manifest ID.
+- `rhythm-comparison.json`: availability, tempo/meter/confidence summaries, and
+  pairwise beat/downbeat agreement for each installed local backend.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for algorithms, the exact distance
+formula, phases, validation strategy, known risks, and future work.
+
+See [SPEC.md](SPEC.md) for the normative requirements, artifact contracts,
+quality gates, milestone acceptance criteria, and definition of done for the
+rest of the project.
+
+See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for completed slices,
+remaining milestone work, and the next implementation handoff.

@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.tonelab/schema/analysis-1.0.0.json",
+  "title": "ToneLab analysis",
+  "type": "object",
+  "required": ["schema_version", "track", "bars", "beats", "tatums", "sections", "segments", "warnings"],
+  "$defs": {
+    "timing": {
+      "type": "object",
+      "required": ["start", "duration", "confidence"],
+      "properties": {
+        "start": {"type": "number", "minimum": 0},
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "vector": {"type": "array", "items": {"type": "number"}},
+    "boundaryRegion": {
+      "type": "object",
+      "required": ["window_start", "window_duration", "loudness_db", "spectral", "transient_strength", "dc_offset", "zero_crossing_rate", "edge_value", "edge_slope"],
+      "properties": {
+        "window_start": {"type": "number", "minimum": 0},
+        "window_duration": {"type": "number", "exclusiveMinimum": 0},
+        "loudness_db": {"type": "number"},
+        "spectral": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+        "transient_strength": {"type": "number", "minimum": 0},
+        "dc_offset": {"type": "number"},
+        "zero_crossing_rate": {"type": "number", "minimum": 0, "maximum": 1},
+        "edge_value": {"type": "number"},
+        "edge_slope": {"type": "number"}
+      }
+    },
+    "boundary": {
+      "type": "object",
+      "required": ["version", "configured_window_seconds", "entry", "exit"],
+      "properties": {
+        "version": {"const": "boundary-v1"},
+        "configured_window_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "entry": {"$ref": "#/$defs/boundaryRegion"},
+        "exit": {"$ref": "#/$defs/boundaryRegion"}
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {"enum": ["1.0.0", "1.1.0"]},
+    "artifact_type": {"const": "analysis"},
+    "artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "created_utc": {"type": "string"},
+    "source_fingerprint": {
+      "type": "object",
+      "required": ["algorithm", "value", "sample_rate", "channels", "frames", "sample_format"],
+      "properties": {
+        "algorithm": {"const": "sha256-decoded-pcm-f32le-v1"},
+        "value": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "sample_rate": {"type": "integer", "minimum": 1},
+        "channels": {"type": "integer", "minimum": 1},
+        "frames": {"type": "integer", "minimum": 1},
+        "sample_format": {"const": "float32le"}
+      }
+    },
+    "analysis_config": {"type": "object"},
+    "track": {
+      "type": "object",
+      "required": ["duration", "sample_rate", "channels", "tempo", "meter"],
+      "properties": {
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        "rhythm_backend": {"enum": ["builtin", "madmom", "essentia"]},
+        "tempo_source": {"enum": ["estimated", "override"]},
+        "meter_source": {"enum": ["estimated", "override"]},
+        "downbeat_source": {"enum": ["estimated", "override"]}
+      }
+    },
+    "bars": {"type": "array", "items": {"$ref": "#/$defs/timing"}},
+    "tatums": {"type": "array", "items": {"$ref": "#/$defs/timing"}},
+    "sections": {"type": "array", "items": {"$ref": "#/$defs/timing"}},
+    "beats": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "allOf": [
+          {"$ref": "#/$defs/timing"},
+          {
+            "type": "object",
+            "required": ["index", "bar_index", "beat_in_bar", "segment_indices", "descriptor"],
+            "properties": {
+              "descriptor": {
+                "type": "object",
+                "properties": {"boundary": {"$ref": "#/$defs/boundary"}}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {"$ref": "#/$defs/timing"},
+          {
+            "type": "object",
+            "required": ["pitches", "timbre", "loudness_start", "loudness_max", "loudness_max_time", "loudness_end"],
+            "properties": {
+              "pitches": {"$ref": "#/$defs/vector"},
+              "timbre": {"$ref": "#/$defs/vector"}
+            }
+          }
+        ]
+      }
+    },
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"const": "1.1.0"}}},
+      "then": {"required": ["artifact_type", "artifact_id", "created_utc", "source_fingerprint", "analysis_config", "generator"]}
+    }
+  ]
+}

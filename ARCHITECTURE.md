@@ -1,0 +1,279 @@
+# Architecture and implementation plan
+
+## Executive summary
+
+ToneLab optimises for usable jump points rather than feature completeness. A
+single offline analysis pass decodes locally, converts a copy to mono at
+22.05 kHz, tracks beats from spectral flux, estimates 3/4 versus 4/4 and bar
+phase, detects onset-bounded segments, and extracts chroma, MFCC-like timbre,
+loudness, duration, and spectral features. Graph building is a separate,
+repeatable step. It robustly normalises descriptors within the track, applies
+explicit musical constraints, and tunes the distance threshold against desired
+branch density. Rendering traverses the graph with a seeded policy and creates
+an edit decision list plus a WAV.
+
+The pipeline is:
+
+1. local decode -> analysis mono/resample;
+2. STFT/onset envelope -> tempo, beats, bars, optional tatums;
+3. onset novelty -> hybrid onset/beat-aware segments;
+4. frame features -> segment and beat aggregation -> temporal context;
+5. robust normalisation -> pairwise distances -> jump graph;
+6. seeded traversal -> edit decision list -> equal-power overlap render;
+7. diagnostics and warnings.
+
+## Audio ingest
+
+`soundfile` decodes to floating point. Stereo is averaged only for analysis;
+rendering reloads all original channels. Analysis resamples to 22,050 Hz with a
+polyphase anti-aliasing filter. Samples are not loudness-normalised: within-song
+loudness contrast is useful to the metric. Only non-finite values are removed.
+Track peak and RMS are recorded. This policy avoids turning quiet intros into
+false matches for loud choruses.
+
+## Rhythmic analysis
+
+The default onset envelope is half-wave-rectified spectral flux on log magnitudes,
+locally mean-centred and smoothed. Tempo is the strongest autocorrelation lag
+between 40 and 240 BPM, with a mild prior around 120 BPM. Beat placement starts
+at a high-scoring onset and walks in both directions, selecting the best local
+onset close to the predicted period. Confidence combines onset strength and
+period consistency.
+
+Bar inference evaluates 3- and 4-beat hypotheses and every phase, preferring a
+phase whose first beat has a repeatable onset accent. Ambiguous scores generate
+an `unstable_bar_estimation` warning. This is intentionally a degrade-gracefully
+heuristic: beat tracking remains useful even if meter labels are uncertain.
+Tatums are simple half-beat subdivisions and are marked with lower confidence.
+
+Rhythm detection is now a pluggable contract. `builtin` provides the dependency-
+light path above. Optional `madmom` uses `RNNDownBeatProcessor` followed by
+`DBNDownBeatTrackingProcessor(beats_per_bar=[3,4])`, providing beat positions in
+the bar directly. Optional `essentia` uses the multifeature
+`RhythmExtractor2013` at 44.1 kHz; its beat times use the same ToneLab accent
+heuristic for meter because Essentia documents its meter algorithm as
+experimental. Missing optional packages are errors for an explicitly requested
+backend and are never silently replaced by `builtin`.
+
+Tempo, meter, and first-downbeat overrides are applied after detection. A tempo
+override creates an exact constant-period grid, anchored at the requested first
+downbeat when supplied. Meter and downbeat overrides relabel that grid or the
+detected beats. Artifacts retain detected values/confidences, assigned beat/time,
+and override offsets, making manual correction reproducible.
+
+## Structural atomisation
+
+Segments are onset-bounded, but strong beat boundaries are inserted when no
+nearby onset exists. This hybrid avoids both extremely long legato segments and
+the fiction that every beat is one acoustically homogeneous event. Every
+segment maps to its containing beat; every beat lists overlapping segments.
+
+MVP sections use novelty in beat self-similarity with minimum-length pruning.
+They are coarse diagnostic regions, not semantic verse/chorus labels. A future
+version should use recurrence filtering and multi-scale novelty.
+
+## Features and beat descriptors
+
+One shared STFT produces:
+
+- 12-bin energy-normalised chroma from frequency-to-pitch-class mapping;
+- 13 DCT coefficients over 32 log-spaced spectral bands (an inspectable
+  MFCC-like timbre substitute);
+- frame RMS in dB and segment start/max/max-time/end loudness;
+- spectral centroid, bandwidth, 85% rolloff, and flatness;
+- duration and bar position;
+- a context descriptor: the mean of previous/current/next beat chroma and
+  timbre, with edge replication.
+
+Frame features are time-weighted by overlap with the requested interval. Empty
+or very short windows use the nearest frame. Variable beat durations therefore
+remain comparable without time stretching.
+
+## Similarity formula
+
+For same-meter candidates, the whole-beat distance is:
+
+```
+D(i,j) = 0.35 d_chroma
+       + 0.25 d_timbre
+       + 0.10 d_loudness
+       + 0.10 d_duration
+       + 0.15 d_context
+       + 0.05 d_spectral
+       + meter_penalty
+```
+
+New analyses also produce directional 80 ms entry/exit descriptors. The graph
+uses:
+
+```text
+Dboundary(exit(i), entry(j)) = 0.40 d_boundary_loudness
+                              + 0.30 d_boundary_spectral
+                              + 0.20 d_boundary_transient
+                              + 0.10 d_waveform_risk
+
+Dtransition(i,j) = 0.80 Dwhole(i,j) + 0.20 Dboundary(exit(i), entry(j))
+```
+
+`d_waveform_risk` equally combines robust differences in DC offset, zero-crossing
+rate, edge sample value, and edge slope. Every component is persisted. Legacy
+analyses without `boundary-v1` use `Dboundary = Dwhole`, preserving the original
+ranking rather than inventing missing data.
+
+- `d_chroma` is cosine distance of L1-normalised pitch-class energy. It detects
+  harmonic compatibility while ignoring absolute energy.
+- `d_timbre` is RMS Euclidean distance after per-coefficient median/IQR
+  standardisation, clipped and scaled to `[0,1]`. It discourages cuts between
+  unlike instrumentation or phonemes.
+- `d_loudness` is absolute robust-z difference of beat dB RMS, clipped/scaled.
+- `d_duration` is `min(1, abs(log(duration_i/duration_j)) / log(1.5))`, which is
+  symmetric and tempo-relative.
+- `d_context` averages cosine chroma and robust timbre distance over
+  previous/current/next summaries, reducing single-frame coincidences.
+- `d_spectral` is robust RMS distance of centroid/bandwidth/rolloff/flatness.
+- meter position mismatch is rejected by default. With the explicit relaxed
+  option it adds `0.35`, making it possible but intentionally expensive.
+
+Median/IQR statistics are stored in `graph.json`; near-constant dimensions fall
+back to scale 1.0. Initial weights reflect the end goal: harmony and timbre
+dominate, dynamics and timing guard seams, and context stabilises rankings.
+They should ultimately be tuned from blinded listening ratings.
+
+Candidates must be at least eight beats apart. Sequential edges are always
+stored separately and never compete as jumps. After scoring, targets within two
+beats of a better target for the same source are suppressed. A per-source cap
+prevents repetitive hubs.
+
+With `threshold=auto`, candidate distances are swept in increasing order until
+the requested average branches per beat is approached, then normal caps and
+duplicate suppression are applied. The chosen threshold and achieved density
+are recorded. An explicit threshold makes experiments exactly repeatable.
+
+## Jump graph and traversal
+
+All beats have a normal sequential edge except the final beat. Scored jump edges
+can be bidirectional or reverse-only. Traversal normally advances one beat. At a
+branch opportunity, probability starts at 0.12, rises by 0.07 for every skipped
+opportunity, caps at 0.75, and resets after a jump. Jump weights combine score
+with a mild preference for long temporal distance. Recently targeted beats are
+excluded when alternatives exist. The final beat must jump if it has an edge;
+otherwise traversal restarts at beat zero and records the fallback. A supplied
+random seed makes the complete edit decision list deterministic.
+
+The renderer slices the original decoded signal using beat times. A 10 ms
+equal-power overlap is used at boundaries. This is safer than raw hard cuts but
+is still not phase-aware. Future rendering should choose zero crossings, align
+transients, and use adaptive overlap-add.
+
+## JSON schema
+
+Machine-readable draft-2020-12 schemas live in `schema/analysis.schema.json` and
+`schema/graph.schema.json`. Timing objects contain `start`, `duration`, and
+`confidence`. Segment objects expose Echo Nest-inspired `pitches`, `timbre`,
+`loudness_start`, `loudness_max`, `loudness_max_time`, and `loudness_end`.
+Beats contain meter mapping, segment indices, descriptors, and (after graph
+building) candidates in the separate graph document. The split prevents graph
+tuning from rewriting the expensive analysis artifact.
+
+## Chosen libraries
+
+- NumPy: vectorised audio/features and serialisable numeric results.
+- SciPy: STFT, resampling, peak finding, DCT, filters, and distances.
+- soundfile/libsndfile: local decode/encode while preserving original channels.
+- Matplotlib: non-interactive diagnostic images.
+- Optional madmom: RNN/DBN joint beat and downbeat decoding where its older
+  dependency stack is supportable.
+- Optional Essentia: multifeature beat tracking; it is resampled locally to its
+  documented 44.1 kHz requirement.
+- argparse/dataclasses/JSON from the standard library: transparent CLI and
+  models without a framework dependency.
+
+The MVP deliberately avoids librosa, madmom, Essentia, scikit-learn, networkx,
+and numba. The required primitives are small and explicit here; excluding these
+large or platform-sensitive stacks makes Python 3.11+ installation easier and
+the heuristics inspectable. They remain sensible optional backends later—most
+notably madmom/Essentia downbeats and librosa's mature CQT/chroma.
+
+## Phased plan
+
+### Phase 1: offline analysis MVP (implemented)
+
+Tasks: local ingest, resample, onset/tempo/beat/bar inference, segmentation,
+frame and beat features, JSON/schema, click/waveform diagnostics. Libraries:
+NumPy, SciPy, soundfile, Matplotlib. Outputs: analysis JSON and diagnostics.
+Risks: half/double tempo and poor meter on rubato material. Validation: click
+track listening, synthetic pulse tests, waveform markers, confidence warnings.
+
+### Phase 2: similarity and graph generation (implemented)
+
+Tasks: robust normalisation, explicit metric, candidate constraints, threshold
+density tuning, graph statistics and matrices. Outputs: graph JSON and plots.
+Risks: sparse graphs and false vocal matches. Validation: branch histograms,
+candidate auditions, density sweep, focused metric tests.
+
+### Phase 3: deterministic remix rendering (initial implementation)
+
+Tasks: seeded traversal, probability ramp, EDL, source slicing, short overlap.
+Outputs: WAV and jump-plan JSON. Risks: clicks, doubled/missing transients, dead
+ends. Validation: duration/sample-count assertions and repeated listening with
+the same plan under alternative crossfades.
+
+### Phase 4: interactive playback and visualisation
+
+Tasks: browser graph/waveform view, Web Audio lookahead scheduler, live branch
+controls, branch audition. Libraries: TypeScript, Web Audio, Canvas/SVG. Outputs:
+static local app consuming current JSON. Risks: decode timestamp differences and
+scheduler underruns. Validation: offline/live plan comparison and latency logs.
+
+### Phase 5: quality improvements and benchmarking
+
+Tasks: pluggable downbeat trackers, CQT/HPCP, recurrence sections, vocal/activity
+penalties, adaptive crossfades, section-aware candidates, ANN, rated-transition
+dataset and learned metric. Outputs: benchmark reports and versioned profiles.
+Risks: overfitting a small listening set and platform variability. Validation:
+fixture corpus, annotated beats, ABX transition ratings, regression thresholds.
+
+## Validation, tests, and listening workflow
+
+Automated tests cover synthetic 120 BPM tracking, feature shapes/finite values,
+distance symmetry, temporal/meter constraints, density caps, seeded traversal,
+JSON schema, and a synthetic WAV end-to-end run. Practical evaluation should
+include loop-heavy electronic music, repeated-chorus pop, lyric-heavy songs,
+and rubato/weak-tempo edge cases.
+
+For each track: listen to the click track first; inspect beat/bar warnings;
+inspect similarity blocks and graph density; audition the best/worst five jump
+cuts; render three seeded two-minute mixes; rate timing, harmony, timbre, vocal
+word break, and overall seam on a five-point scale. Store the seed and edge IDs
+with every rating so failures are reproducible.
+
+Diagnostics flag low median beat confidence, sparse graphs, excessive short
+jumps, unstable meter, and a coarse lyric-risk proxy (high mid-band modulation
+with low percussive onset contrast). The vocal proxy is only a warning—not a
+vocal detector.
+
+## Risks and mitigation
+
+- Half/double tempo: expose BPM/confidence; add tempo override and pluggable
+  trackers next.
+- Wrong bars: meter mismatch is a graph constraint but can be disabled; later
+  use a learned downbeat model.
+- Vocal cuts: context and timbre reduce but do not solve them; add local source
+  separation or vocal embeddings later.
+- Clicks/transient duplication: short overlap now; add phase/zero-crossing and
+  adaptive transient-aware fades.
+- Sparse songs: auto-density reports the achieved result; relaxed meter,
+  threshold, section-aware fallbacks, and key-transposed chroma are future knobs.
+- Long tracks: current all-pairs graph is quadratic; use FAISS/Annoy or
+  scikit-learn nearest neighbours on normalised descriptors beyond ~5,000 beats.
+- Decoder variance: record library/version and sample rate; allow a local ffmpeg
+  preprocessing adapter.
+
+## Next improvements
+
+Highest-value next steps are an optional madmom/Essentia downbeat backend,
+adaptive crossfades, recurrence-based section labels, and eventually a small
+browser visualiser. Boundary descriptors and selected/best/median/worst audition
+commands are now implemented. ANN matters only for unusually long inputs.
+Beat-synchronous learned embeddings and user-rated metric learning should wait
+until deterministic listening data exists.
