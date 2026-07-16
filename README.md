@@ -32,6 +32,8 @@ MP3 codec is unavailable, convert it locally with ffmpeg first.
 ```bash
 tonelab analyze "samples/10 Violently Happy.mp3" --out analysis.json
 tonelab build-graph analysis.json --out graph.json
+tonelab make-plan analysis.json graph.json --minutes 10 --seed 42 \
+  --out abstract-plan.json
 tonelab render-remix "samples/10 Violently Happy.mp3" analysis.json graph.json \
   --minutes 10 --seed 42 --out remix.wav --plan-out jump-plan.json
 tonelab diagnostics "samples/10 Violently Happy.mp3" analysis.json graph.json \
@@ -40,6 +42,7 @@ tonelab compare-beats analysis.json 32 104
 tonelab audition "samples/10 Violently Happy.mp3" analysis.json graph.json \
   --best 5 --median 5 --worst 5 --out-dir auditions
 tonelab validate analysis.json graph.json
+tonelab serve --port 8765
 ```
 
 Rhythm backend and override examples:
@@ -70,6 +73,35 @@ and [Essentia RhythmExtractor2013 reference](https://essentia.upf.edu/reference/
 
 The same commands work without installation via `python -m tonelab`.
 
+## Browser visualiser and live player
+
+Run `tonelab serve` and open the printed loopback URL. Choose one local audio
+file; Graph Room automatically runs ToneLab analysis and graph construction in
+a background job, then fills the visualiser when the track is ready. It provides:
+
+- a decoded waveform with beat/downbeat/section overlays;
+- outgoing jump arcs and ranked boundary/whole-score inspection per beat;
+- automatic local rhythm, feature, boundary, and jump-map preparation;
+- deterministic browser traversal using the same committed seed-7 golden
+  fixture as Python;
+- Web Audio lookahead playback with live probability, ramp, recent-target,
+  long-jump, seed, and reverse-only controls;
+- friendly progress and codec/error fallback without exposing artifact setup.
+
+The server binds only to `127.0.0.1`. Uploaded audio is written to a private
+temporary directory only long enough to analyze it, then removed; no request
+leaves the machine. Live playback uses a bounded 12 ms overlap at discontinuous
+edges for responsiveness. The offline adaptive renderer remains the reference
+for audition and export quality.
+
+To change browser code, install and verify its single pinned development tool:
+
+```bash
+cd web
+npm install
+npm test
+```
+
 Output files are never silently replaced. Add `--force` to an artifact-producing
 command when replacement is intentional. Rendering verifies that the decoded
 input PCM matches the fingerprint stored by analysis; the explicit
@@ -93,8 +125,10 @@ the requested average jump density while retaining per-source caps.
   target-entry boundary compatibility.
 - `jump-plan.json`: deterministic edit decision list with source and output
   times, concrete sample placement, and bound analysis/graph IDs.
-- `remix.wav`: beat-synchronous local render with a short equal-power
-  crossfade at every boundary.
+- `abstract-plan.json`: codec-independent seeded beat/edge decisions suitable
+  for golden tests and browser parity.
+- `remix.wav`: beat-synchronous local render with sample-contiguous sequential
+  playback and adaptive equal-power treatment at discontinuous edges.
 - diagnostics: beat click track, waveform/beat plot, beat similarity matrix,
   self-similarity plot, branch-distance histogram, and machine-readable report.
 - `auditions/`: selected or ranked context WAVs plus a canonical manifest with
@@ -112,3 +146,6 @@ rest of the project.
 
 See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for completed slices,
 remaining milestone work, and the next implementation handoff.
+
+See [docs/PLAN_SEMANTICS.md](docs/PLAN_SEMANTICS.md) for the frozen 1.1
+beat-then-edge contract, abstract/rendered stages, and sample-placement rules.

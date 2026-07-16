@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d1720">
+  <title>ToneLab Graph Room</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">TL</span><span>Graph Room</span></div>
+    <div class="top-status"><span class="pulse"></span><span>Runs on this computer</span><button id="demo-button">Try a demo</button></div>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">LOCAL MUSIC REMIXER</p>
+        <h1 id="track-title">Choose a song to begin</h1>
+        <p id="track-subtitle">ToneLab will find the rhythm and build the jump map automatically.</p>
+      </div>
+      <div class="metrics" aria-label="Artifact summary">
+        <div><span id="metric-beats">—</span><small>beats</small></div>
+        <div><span id="metric-tempo">—</span><small>tempo</small></div>
+        <div><span id="metric-meter">—</span><small>per bar</small></div>
+        <div><span id="metric-branches">—</span><small>jump choices</small></div>
+      </div>
+    </section>
+
+    <section class="audio-loader" aria-label="Choose a song">
+      <label class="audio-picker">
+        <span class="picker-icon">♪</span>
+        <span><strong>Choose an audio file</strong><small>MP3, WAV, FLAC or OGG · up to 512 MiB</small></span>
+        <input id="audio-file" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
+      </label>
+      <div id="analysis-state" class="analysis-state" data-state="idle" aria-live="polite">
+        <div><strong id="analysis-progress">Waiting for a song</strong><small id="analysis-detail">Analysis and jump mapping happen automatically.</small></div>
+        <progress id="analysis-meter" max="1" value="0"></progress>
+      </div>
+    </section>
+
+    <section class="timeline-panel">
+      <div class="panel-heading">
+        <div><p class="eyebrow">TRACK MAP</p><h2>Waveform, rhythm grid and outgoing jumps</h2><p id="graph-summary">The cut map appears here when your song is ready.</p></div>
+        <div class="legend"><span class="legend-selected">selected</span><span class="legend-playing">playing</span><span class="legend-downbeat">downbeat</span></div>
+      </div>
+      <canvas id="timeline" height="330" aria-label="Interactive track timeline"></canvas>
+      <p class="canvas-help">Click anywhere to select the nearest beat. Arcs show its available jump targets.</p>
+    </section>
+
+    <div class="workspace-grid">
+      <section class="inspector panel">
+        <div class="panel-heading compact"><div><p class="eyebrow">JUMP PREVIEW</p><h2 id="selected-beat">No beat selected</h2><p id="selected-meta">Click the timeline after choosing a song.</p></div></div>
+        <div id="descriptor-summary" class="descriptor-summary"><div><small>Descriptor</small><strong>Not loaded</strong></div></div>
+        <div class="candidate-head"><span>Rank</span><span>Target</span><span>Quality</span><span>Boundary</span><span>Whole</span><span>Audition</span></div>
+        <div id="candidate-list"><div class="empty-row">No graph loaded.</div></div>
+      </section>
+
+      <aside class="controls panel">
+        <div class="panel-heading compact"><div><p class="eyebrow">PLAYBACK</p><h2>Remix feel</h2></div><strong id="now-playing">Idle</strong></div>
+        <div class="transport"><button id="play-button" class="primary" disabled><span id="play-icon">▶</span><span id="play-label">Play</span></button><button id="restart-button">Restart here</button></div>
+        <label class="seed-field">Variation<input id="seed" type="number" value="42" step="1"></label>
+        <label class="slider">Jump chance <output for="base-probability">0.12</output><input id="base-probability" type="range" min="0" max="1" step="0.01" value="0.12"></label>
+        <label class="slider">Increase after no jump <output for="probability-ramp">0.07</output><input id="probability-ramp" type="range" min="0" max="0.25" step="0.01" value="0.07"></label>
+        <label class="slider">Maximum jump chance <output for="maximum-probability">0.75</output><input id="maximum-probability" type="range" min="0" max="1" step="0.01" value="0.75"></label>
+        <label class="slider">Prefer bigger jumps <output for="long-preference">0.20</output><input id="long-preference" type="range" min="0" max="2" step="0.05" value="0.20"></label>
+        <label class="slider">Avoid recent repeats <output for="recent-window">16</output><input id="recent-window" type="range" min="0" max="64" step="1" value="16"></label>
+        <label class="check"><input id="reverse-only" type="checkbox"><span>Reverse jumps only</span></label>
+        <p id="scheduler-status" class="scheduler-status">Scheduler idle · no late decisions</p>
+      </aside>
+    </div>
+
+    <section class="warnings panel">
+      <div><p class="eyebrow">TRACK NOTES</p><h2><span id="warning-count">0</span> things to know</h2></div>
+      <ul id="warning-list"><li>No track notes.</li></ul>
+    </section>
+  </main>
+  <footer>Your audio is processed locally and removed from the temporary workspace after its jump map is built.</footer>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

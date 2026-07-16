@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
@@ -14,8 +15,19 @@ from .graph_builder import GraphConfig, build_graph_file
 from .render_remix import render_remix_files
 from .rhythm import BACKENDS
 from .rhythm_compare import compare_rhythm_backends_file
-from .schema import check_analysis, check_graph, check_plan, ensure_output_available, read_json
+from .schema import (
+    PLAN_SCHEMA_VERSION,
+    check_analysis,
+    check_graph,
+    check_plan,
+    ensure_output_available,
+    finalize_artifact,
+    read_json,
+    write_json,
+)
+from .serve import serve_visualizer
 from .similarity import compare_beats
+from .traversal import make_plan
 
 
 def _edge_pair(value: str) -> tuple[int, int]:
@@ -61,8 +73,23 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--out", required=True)
     render.add_argument("--plan-out")
     render.add_argument("--crossfade-ms", type=float, default=10.0)
+    render.add_argument("--boundary-mode", choices=("adaptive", "fixed", "hard"), default="adaptive")
+    render.add_argument("--minimum-crossfade-ms", type=float, default=4.0)
+    render.add_argument("--maximum-crossfade-ms", type=float, default=30.0)
+    render.add_argument("--cut-search-ms", type=float, default=3.0)
+    render.add_argument("--maximum-entry-gain-db", type=float, default=3.0)
     render.add_argument("--allow-source-mismatch", action="store_true")
     render.add_argument("--force", action="store_true")
+
+    make_plan_parser = subparsers.add_parser("make-plan", help="Create an abstract seeded beat/edge decision plan")
+    make_plan_parser.add_argument("analysis")
+    make_plan_parser.add_argument("graph")
+    duration_group = make_plan_parser.add_mutually_exclusive_group(required=True)
+    duration_group.add_argument("--seconds", type=float)
+    duration_group.add_argument("--minutes", type=float)
+    make_plan_parser.add_argument("--seed", type=int, default=42)
+    make_plan_parser.add_argument("--out", required=True)
+    make_plan_parser.add_argument("--force", action="store_true")
 
     diagnostics = subparsers.add_parser("diagnostics", help="Create audible/visual quality diagnostics")
     diagnostics.add_argument("input_audio")
@@ -101,6 +128,9 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("analysis")
     validate.add_argument("graph", nargs="?")
     validate.add_argument("plan", nargs="?")
+
+    serve = subparsers.add_parser("serve", help="Serve the packaged browser visualiser on loopback")
+    serve.add_argument("--port", type=int, default=8765)
     return parser
 
 
@@ -144,9 +174,45 @@ def main(argv: Sequence[str] | None = None) -> None:
             output_path=args.out,
             plan_path=args.plan_out,
             crossfade_ms=args.crossfade_ms,
+            boundary_mode=args.boundary_mode,
+            minimum_crossfade_ms=args.minimum_crossfade_ms,
+            maximum_crossfade_ms=args.maximum_crossfade_ms,
+            cut_search_ms=args.cut_search_ms,
+            maximum_entry_gain_db=args.maximum_entry_gain_db,
             allow_source_mismatch=args.allow_source_mismatch,
         )
-        print(json.dumps({"out": str(Path(args.out).resolve()), "plan_out": args.plan_out, "decisions": len(plan["decisions"]), "rendered_samples": len(rendered)}, indent=2))
+        transitions = [item["transition_render"] for item in plan["decisions"] if "transition_render" in item]
+        treated = [item for item in transitions if item["edge_type"] != "sequential"]
+        print(json.dumps({
+            "out": str(Path(args.out).resolve()),
+            "plan_out": args.plan_out,
+            "decisions": len(plan["decisions"]),
+            "rendered_samples": len(rendered),
+            "jump_transitions": len(treated),
+            "crossfade_ms": {
+                "min": min((item["crossfade_ms"] for item in treated), default=0.0),
+                "max": max((item["crossfade_ms"] for item in treated), default=0.0),
+            },
+            "adjusted_cuts": sum(bool(item["source_adjustment_samples"] or item["target_adjustment_samples"]) for item in treated),
+            "entry_gain_ramps": sum(abs(item["target_entry_gain_db"]) > 1e-9 for item in treated),
+            "safety_gain_db": plan["render"]["safety_gain_db"],
+        }, indent=2))
+    elif args.command == "make-plan":
+        ensure_output_available(args.out, force=args.force)
+        analysis = read_json(args.analysis)
+        graph = read_json(args.graph)
+        errors = [*check_analysis(analysis), *check_graph(graph, analysis)]
+        if errors:
+            raise ValueError("Invalid linked artifacts: " + "; ".join(errors[:10]))
+        duration_seconds = args.seconds if args.seconds is not None else args.minutes * 60.0
+        plan = make_plan(analysis, graph, duration_seconds, seed=args.seed)
+        plan["created_utc"] = datetime.now(timezone.utc).isoformat()
+        finalize_artifact(plan, "plan", PLAN_SCHEMA_VERSION)
+        plan_errors = check_plan(plan, analysis, graph)
+        if plan_errors:
+            raise ValueError("Invalid generated plan: " + "; ".join(plan_errors[:10]))
+        write_json(args.out, plan)
+        print(json.dumps({"out": str(Path(args.out).resolve()), "artifact_id": plan["artifact_id"], "stage": plan["stage"], "decisions": len(plan["decisions"]), "actual_duration": plan["actual_duration"]}, indent=2))
     elif args.command == "diagnostics":
         diagnostic_output = Path(args.out_dir)
         if diagnostic_output.exists() and any(diagnostic_output.iterdir()) and not args.force:
@@ -199,3 +265,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(json.dumps({"valid": not errors, "errors": errors}, indent=2))
         if errors:
             raise SystemExit(1)
+    elif args.command == "serve":
+        if not 0 <= args.port <= 65535:
+            raise ValueError("port must be between 0 and 65535")
+        serve_visualizer(args.port)

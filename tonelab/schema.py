@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator
 
 ANALYSIS_SCHEMA_VERSION = "1.1.0"
 GRAPH_SCHEMA_VERSION = "1.1.0"
-PLAN_SCHEMA_VERSION = "1.0.0"
+PLAN_SCHEMA_VERSION = "1.1.0"
 # Kept as an import-compatible alias for the analysis modules.
 SCHEMA_VERSION = ANALYSIS_SCHEMA_VERSION
 
@@ -309,6 +309,7 @@ def check_plan(value: dict[str, Any], analysis: dict[str, Any], graph: dict[str,
     if value.get("source_fingerprint") != analysis.get("source_fingerprint"):
         errors.append("plan source_fingerprint does not match analysis")
     beat_count = len(analysis.get("beats", []))
+    stage = value.get("stage", "rendered" if value.get("schema_version") == "1.0.0" else None)
     previous_output = -math.inf
     for index, decision in enumerate(value.get("decisions", [])):
         if decision.get("beat_index", -1) not in range(beat_count):
@@ -319,12 +320,40 @@ def check_plan(value: dict[str, Any], analysis: dict[str, Any], graph: dict[str,
         if not math.isfinite(output_start) or output_start < previous_output:
             errors.append(f"plan decision {index} output_start is invalid")
         previous_output = output_start
-        render = decision.get("render", {})
-        if render.get("output_start_sample", -1) < 0 or render.get("output_end_sample", 0) <= render.get("output_start_sample", -1):
-            errors.append(f"plan decision {index} render sample placement is invalid")
-    if abs(float(value.get("requested_duration", 0.0)) - float(value.get("rendered_duration", -1.0))) > 1e-9:
+        if value.get("schema_version") == PLAN_SCHEMA_VERSION:
+            edge = decision.get("edge", {})
+            if edge.get("source") != decision.get("beat_index") or edge.get("target") != decision.get("next_beat"):
+                errors.append(f"plan decision {index} edge does not match beat_index/next_beat")
+            if edge.get("type") != decision.get("decision_after"):
+                errors.append(f"plan decision {index} edge type does not match decision_after")
+            if stage == "rendered" and index < len(value.get("decisions", [])) - 1:
+                render = decision.get("render", {})
+                transition = decision.get("transition_render", {})
+                if transition.get("edge_type") != decision.get("decision_after"):
+                    errors.append(f"plan decision {index} transition_render edge type is inconsistent")
+                if decision.get("decision_after") == "sequential":
+                    if transition.get("mode") != "sample_contiguous" or transition.get("crossfade_samples") != 0:
+                        errors.append(f"plan decision {index} sequential transition is not sample-contiguous")
+                next_render = value["decisions"][index + 1].get("render", {})
+                expected_start = render.get("output_end_sample", 0) - next_render.get("incoming_crossfade_samples", 0)
+                if next_render.get("output_start_sample") != expected_start:
+                    errors.append(f"plan decision {index + 1} output placement is inconsistent with overlap")
+        if stage == "rendered":
+            render = decision.get("render", {})
+            if render.get("output_start_sample", -1) < 0 or render.get("output_end_sample", 0) <= render.get("output_start_sample", -1):
+                errors.append(f"plan decision {index} render sample placement is invalid")
+            if index == 0 and render.get("incoming_crossfade_samples") != 0:
+                errors.append("first plan decision must not have an incoming crossfade")
+    if stage == "rendered" and abs(float(value.get("requested_duration", 0.0)) - float(value.get("rendered_duration", -1.0))) > 1e-9:
         errors.append("plan rendered_duration does not match requested_duration")
     decisions = value.get("decisions", [])
-    if decisions and decisions[-1].get("render", {}).get("output_end_sample") != value.get("render", {}).get("sample_count"):
+    if stage == "rendered" and decisions and decisions[-1].get("render", {}).get("output_end_sample") != value.get("render", {}).get("sample_count"):
         errors.append("plan decisions do not cover the rendered sample count")
+    if value.get("schema_version") == PLAN_SCHEMA_VERSION:
+        if value.get("plan_semantics_version") != "beat-then-edge-v1":
+            errors.append("unsupported plan_semantics_version")
+        if stage not in ("abstract", "rendered"):
+            errors.append("plan stage must be abstract or rendered")
+        if stage == "rendered" and float(value.get("render", {}).get("output_peak", math.inf)) > 1.0:
+            errors.append("rendered output peak exceeds 1.0")
     return list(dict.fromkeys(errors))

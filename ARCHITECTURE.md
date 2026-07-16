@@ -160,10 +160,12 @@ excluded when alternatives exist. The final beat must jump if it has an edge;
 otherwise traversal restarts at beat zero and records the fallback. A supplied
 random seed makes the complete edit decision list deterministic.
 
-The renderer slices the original decoded signal using beat times. A 10 ms
-equal-power overlap is used at boundaries. This is safer than raw hard cuts but
-is still not phase-aware. Future rendering should choose zero crossings, align
-transients, and use adaptive overlap-add.
+The renderer slices the original decoded signal using beat times. Sequential
+edges remain sample-contiguous with no fade. Discontinuous jump/restart edges use
+an adaptive equal-power overlap (4–30 ms), a bounded ±3 ms multichannel cut
+search, and an optional ±3 dB target-entry gain ramp. All treatment is recorded
+in plan 1.1. A global peak safety gain is applied only when needed and is also
+recorded. Hard and fixed modes remain available for controlled comparisons.
 
 ## JSON schema
 
@@ -220,8 +222,9 @@ the same plan under alternative crossfades.
 
 ### Phase 4: interactive playback and visualisation
 
-Tasks: browser graph/waveform view, Web Audio lookahead scheduler, live branch
-controls, branch audition. Libraries: TypeScript, Web Audio, Canvas/SVG. Outputs:
+Tasks: audio-first background analysis/graph job, browser graph/waveform view,
+Web Audio lookahead scheduler, live branch controls, branch audition. Libraries:
+Python loopback HTTP, TypeScript, Web Audio, Canvas/SVG. Outputs:
 static local app consuming current JSON. Risks: decode timestamp differences and
 scheduler underruns. Validation: offline/live plan comparison and latency logs.
 

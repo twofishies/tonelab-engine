@@ -1,0 +1,18 @@
+[
+  {"beat_index": 0, "decision_after": "sequential", "next_beat": 1, "edge_type": "sequential"},
+  {"beat_index": 1, "decision_after": "sequential", "next_beat": 2, "edge_type": "sequential"},
+  {"beat_index": 2, "decision_after": "sequential", "next_beat": 3, "edge_type": "sequential"},
+  {"beat_index": 3, "decision_after": "sequential", "next_beat": 4, "edge_type": "sequential"},
+  {"beat_index": 4, "decision_after": "sequential", "next_beat": 5, "edge_type": "sequential"},
+  {"beat_index": 5, "decision_after": "sequential", "next_beat": 6, "edge_type": "sequential"},
+  {"beat_index": 6, "decision_after": "sequential", "next_beat": 7, "edge_type": "sequential"},
+  {"beat_index": 7, "decision_after": "jump", "next_beat": 0, "edge_type": "jump"},
+  {"beat_index": 0, "decision_after": "sequential", "next_beat": 1, "edge_type": "sequential"},
+  {"beat_index": 1, "decision_after": "sequential", "next_beat": 2, "edge_type": "sequential"},
+  {"beat_index": 2, "decision_after": "sequential", "next_beat": 3, "edge_type": "sequential"},
+  {"beat_index": 3, "decision_after": "sequential", "next_beat": 4, "edge_type": "sequential"},
+  {"beat_index": 4, "decision_after": "sequential", "next_beat": 5, "edge_type": "sequential"},
+  {"beat_index": 5, "decision_after": "sequential", "next_beat": 6, "edge_type": "sequential"},
+  {"beat_index": 6, "decision_after": "sequential", "next_beat": 7, "edge_type": "sequential"},
+  {"beat_index": 7, "decision_after": "jump", "next_beat": 0, "edge_type": "jump"}
+]

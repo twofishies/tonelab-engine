@@ -74,9 +74,58 @@ On `10 S.M.L.mp3`, the comparison artifact reports built-in tempo confidence
 the current Python 3.14 Windows environment, so their real model outputs remain
 to be benchmarked in compatible local environments.
 
-## Next workstream: freeze plan/render semantics before browser work
+## Completed workstream: frozen plan/render semantics
 
-Complete adaptive/recorded boundary treatment, formalise the final plan schema,
-add golden plan fixtures, score the audition templates, and close remaining M1
-acceptance gaps. The browser visualiser/player remains intentionally blocked
-until those semantics are frozen.
+Completed:
+
+- plan 1.1 `beat-then-edge-v1` semantics;
+- abstract codec-independent and rendered sample-specific stages;
+- `make-plan` CLI and canonical abstract plans;
+- sample-contiguous sequential playback with no destructive fades;
+- jump-only adaptive 4–30 ms equal-power fades;
+- bounded ±3 ms multichannel cut search and ±3 dB entry-gain ramps;
+- concrete half-open source/output sample ranges and transition records;
+- recorded output peak safety gain and exact-duration output;
+- schema/semantic validation and a committed seed-7 golden plan fixture;
+- fixed and hard boundary modes for controlled listening comparisons.
+
+Real `10 S.M.L.mp3` verification produced a valid 30-second abstract plan and
+three valid 15-second rendered plans using the same seed. The adaptive plan had
+four jumps, selected fades from 4.97–8.57 ms, adjusted all four cut pairs, used
+four bounded entry-gain ramps, and recorded a -0.49 dB peak safety gain. Fixed
+and hard comparison WAVs use the identical traversal decisions.
+
+Listening templates still need human scores; algorithmic tests cannot substitute
+for that acceptance evidence.
+
+## Completed workstream: browser artifact visualiser and live player
+
+Completed:
+
+- packaged, dependency-free-at-runtime TypeScript visualiser served only from
+  `127.0.0.1` via `tonelab serve`;
+- a single audio-file interaction that automatically decodes in the browser and
+  queues local Python analysis plus graph construction in the background;
+- friendly queued/analysis/graph/ready progress states with no artifact inputs;
+- bounded same-origin raw-audio jobs, temporary-upload removal, and an explicit
+  512 MiB local upload ceiling;
+- responsive waveform, rhythm grid, section shading, current/selected beat
+  markers, jump arcs, and ranked boundary/whole candidate inspection;
+- a precisely specified unsigned-32 `tonelab.xorshift32-v1` generator shared by
+  Python and TypeScript, with both runtimes locked to the same golden fixture;
+- Web Audio scheduling 750 ms ahead, sample-accurate beat segments, jump-only
+  live overlap, seeded traversal, and live graph-policy controls;
+- a demo track that exercises the real background analysis path;
+- packaged-asset, background-job, and browser golden tests.
+
+Offline adaptive rendering remains the audible-quality reference. The live
+player deliberately uses a shorter fixed treatment and does not claim PCM
+fingerprint equivalence between Web Audio decoding and libsndfile decoding.
+
+## Next workstream: benchmark and quality acceptance harness
+
+Run all bundled samples through analysis, graph construction, diagnostics,
+audition manifests, traversal/render validation, and structured listening
+ratings. Aggregate rhythm stability, graph density, transition score strata,
+and human cut-quality ratings into a single reproducible report before tuning
+weights or thresholds.

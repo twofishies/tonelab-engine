@@ -391,8 +391,10 @@ as the CLI and MUST NOT depend on private Python in-memory state.
 
 ### 6.10 Browser visualiser and live playback
 
-- **WEB-001:** The UI MUST be a local static TypeScript application consuming
-  analysis and graph JSON plus a user-selected local audio file.
+- **WEB-001:** The UI MUST present one user-selected local audio file as its
+  primary input. The loopback server MUST automatically create analysis and
+  graph artifacts in a background job; the TypeScript application consumes
+  those artifacts without requiring the user to locate or understand JSON.
 - **WEB-002:** No asset, font, analytics request, API request, or telemetry may
   leave the machine during normal use.
 - **WEB-003:** The UI MUST show waveform, beats, downbeats/bars, sections,
@@ -470,6 +472,12 @@ The plan schema MUST be published before the interactive UI work starts. Each
 decision records the played beat and the edge selected after it. Sample-specific
 render data belongs in a nested `render` object so the same abstract traversal
 can be compared across sample rates.
+
+Implementation note: plan 1.1 freezes `beat-then-edge-v1`. An abstract stage
+contains codec-independent decisions; a rendered stage adds half-open source and
+output sample ranges. Sequential edges are sample-contiguous. Only jump/restart
+edges receive hard, fixed, or adaptive boundary treatment. The full contract is
+published in `docs/PLAN_SEMANTICS.md` and locked by a seed-7 golden fixture.
 
 ### 7.5 Compatibility rules
 

@@ -1,29 +1,75 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://local.tonelab/schema/plan-1.0.0.json",
+  "$id": "https://local.tonelab/schema/plan-1.x.json",
   "title": "ToneLab deterministic remix plan",
   "type": "object",
   "required": [
-    "schema_version",
-    "artifact_type",
-    "artifact_id",
-    "analysis_artifact_id",
-    "graph_artifact_id",
-    "source_fingerprint",
-    "seed",
-    "requested_duration",
-    "rendered_duration",
-    "parameters",
-    "decisions",
-    "render"
+    "schema_version", "artifact_type", "artifact_id", "analysis_artifact_id",
+    "graph_artifact_id", "source_fingerprint", "seed", "requested_duration",
+    "parameters", "decisions"
   ],
+  "$defs": {
+    "samplePlacement": {
+      "type": "object",
+      "required": ["source_start_sample", "source_end_sample", "output_start_sample", "output_end_sample"],
+      "properties": {
+        "source_start_sample": {"type": "integer", "minimum": 0},
+        "source_end_sample": {"type": "integer", "minimum": 1},
+        "output_start_sample": {"type": "integer", "minimum": 0},
+        "output_end_sample": {"type": "integer", "minimum": 1},
+        "incoming_crossfade_samples": {"type": "integer", "minimum": 0},
+        "crossfade_samples": {"type": "integer", "minimum": 0},
+        "entry_gain_db": {"type": "number"}
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["type", "source", "target", "score"],
+      "properties": {
+        "type": {"enum": ["sequential", "jump", "restart_fallback"]},
+        "source": {"type": "integer", "minimum": 0},
+        "target": {"type": "integer", "minimum": 0},
+        "score": {"type": "number"}
+      }
+    },
+    "transitionRender": {
+      "type": "object",
+      "required": [
+        "mode", "edge_type", "source_beat", "target_beat",
+        "source_cut_nominal_sample", "source_cut_sample",
+        "target_cut_nominal_sample", "target_cut_sample",
+        "source_adjustment_samples", "target_adjustment_samples",
+        "crossfade_samples", "crossfade_ms", "target_entry_gain_db"
+      ],
+      "properties": {
+        "mode": {"enum": ["sample_contiguous", "adaptive", "fixed", "hard"]},
+        "edge_type": {"enum": ["sequential", "jump", "restart_fallback"]},
+        "source_beat": {"type": "integer", "minimum": 0},
+        "target_beat": {"type": "integer", "minimum": 0},
+        "source_cut_nominal_sample": {"type": "integer", "minimum": 0},
+        "source_cut_sample": {"type": "integer", "minimum": 0},
+        "target_cut_nominal_sample": {"type": "integer", "minimum": 0},
+        "target_cut_sample": {"type": "integer", "minimum": 0},
+        "source_adjustment_samples": {"type": "integer"},
+        "target_adjustment_samples": {"type": "integer"},
+        "crossfade_samples": {"type": "integer", "minimum": 0},
+        "crossfade_ms": {"type": "number", "minimum": 0},
+        "target_entry_gain_db": {"type": "number"},
+        "distance_components": {"type": "object"}
+      }
+    }
+  },
   "properties": {
-    "schema_version": {"const": "1.0.0"},
+    "schema_version": {"enum": ["1.0.0", "1.1.0"]},
     "artifact_type": {"const": "plan"},
     "artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "analysis_artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "graph_artifact_id": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "source_fingerprint": {"type": "object"},
+    "stage": {"enum": ["abstract", "rendered"]},
+    "plan_semantics_version": {"const": "beat-then-edge-v1"},
+    "plan_semantics": {"type": "string"},
+    "random_generator": {"type": "string"},
     "seed": {"type": "integer"},
     "requested_duration": {"type": "number", "exclusiveMinimum": 0},
     "rendered_duration": {"type": "number", "exclusiveMinimum": 0},
@@ -33,7 +79,10 @@
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["step", "beat_index", "source_start", "source_duration", "output_start", "decision_after", "next_beat", "branch_probability", "render"],
+        "required": [
+          "step", "beat_index", "source_start", "source_duration", "output_start",
+          "decision_after", "next_beat", "branch_probability"
+        ],
         "properties": {
           "step": {"type": "integer", "minimum": 0},
           "beat_index": {"type": "integer", "minimum": 0},
@@ -43,11 +92,10 @@
           "decision_after": {"enum": ["sequential", "jump", "restart_fallback"]},
           "next_beat": {"type": "integer", "minimum": 0},
           "branch_probability": {"type": "number", "minimum": 0, "maximum": 1},
-          "edge_score": {"type": ["number", "null"]}
-          ,"render": {
-            "type": "object",
-            "required": ["source_start_sample", "source_end_sample", "output_start_sample", "output_end_sample", "crossfade_samples"]
-          }
+          "edge_score": {"type": ["number", "null"]},
+          "edge": {"$ref": "#/$defs/edge"},
+          "render": {"$ref": "#/$defs/samplePlacement"},
+          "transition_render": {"$ref": "#/$defs/transitionRender"}
         }
       }
     },
@@ -55,11 +103,57 @@
       "type": "object",
       "required": ["sample_rate", "channels", "sample_count", "source_fingerprint_verified"],
       "properties": {
+        "renderer_version": {"type": "string"},
+        "config": {"type": "object"},
         "sample_rate": {"type": "integer", "minimum": 1},
         "channels": {"type": "integer", "minimum": 1},
         "sample_count": {"type": "integer", "minimum": 1},
-        "source_fingerprint_verified": {"type": "boolean"}
+        "source_fingerprint_verified": {"type": "boolean"},
+        "output_peak_before_safety_gain": {"type": "number", "minimum": 0},
+        "safety_gain_db": {"type": "number", "maximum": 0},
+        "output_peak": {"type": "number", "minimum": 0, "maximum": 1}
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"const": "1.1.0"}}},
+      "then": {
+        "required": ["stage", "plan_semantics_version", "plan_semantics", "random_generator"],
+        "properties": {
+          "decisions": {
+            "items": {
+              "required": ["edge"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"stage": {"const": "rendered"}}, "required": ["stage"]},
+      "then": {
+        "required": ["rendered_duration", "render"],
+        "properties": {
+          "decisions": {
+            "items": {
+              "required": ["render"],
+              "properties": {
+                "render": {"required": ["incoming_crossfade_samples", "entry_gain_db"]}
+              }
+            }
+          },
+          "render": {
+            "required": ["renderer_version", "config", "output_peak_before_safety_gain", "safety_gain_db", "output_peak"]
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"schema_version": {"const": "1.0.0"}}},
+      "then": {
+        "required": ["rendered_duration", "render"],
+        "properties": {"decisions": {"items": {"required": ["render"]}}}
+      }
+    }
+  ]
 }

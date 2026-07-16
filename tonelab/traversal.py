@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
-import numpy as np
 
 from .schema import PLAN_SCHEMA_VERSION
 
@@ -17,6 +16,40 @@ class TraversalConfig:
     maximum_probability: float = 0.75
     recent_target_window: int = 16
     long_branch_preference: float = 0.20
+
+
+class PortableRng:
+    """Small cross-language RNG with exactly specified unsigned-32 behaviour."""
+
+    generator_name = "tonelab.xorshift32-v1"
+
+    def __init__(self, seed: int) -> None:
+        self.state = (int(seed) ^ 0x9E3779B9) & 0xFFFFFFFF
+        if self.state == 0:
+            self.state = 0x6D2B79F5
+
+    def next_u32(self) -> int:
+        value = self.state
+        value ^= (value << 13) & 0xFFFFFFFF
+        value ^= value >> 17
+        value ^= (value << 5) & 0xFFFFFFFF
+        self.state = value & 0xFFFFFFFF
+        return self.state
+
+    def random(self) -> float:
+        return self.next_u32() / 4_294_967_296.0
+
+    def weighted_index(self, weights: list[float]) -> int:
+        total = sum(weights)
+        if total <= 0:
+            raise ValueError("weights must have a positive sum")
+        threshold = self.random() * total
+        cumulative = 0.0
+        for index, weight in enumerate(weights):
+            cumulative += weight
+            if threshold < cumulative:
+                return index
+        return len(weights) - 1
 
 
 def make_plan(
@@ -35,7 +68,7 @@ def make_plan(
     for edge in graph["edges"]:
         if edge.get("type") == "jump":
             jumps.setdefault(int(edge["source"]), []).append(edge)
-    rng = np.random.default_rng(seed)
+    rng = PortableRng(seed)
     recent: deque[int] = deque(maxlen=config.recent_target_window)
     current = 0
     output_time = 0.0
@@ -60,16 +93,37 @@ def make_plan(
         next_beat = current + 1
         decision = "sequential"
         edge_score: float | None = None
+        chosen_edge: dict[str, Any] = {
+            "type": "sequential",
+            "source": current,
+            "target": next_beat,
+            "score": 1.0,
+        }
         if take_jump:
-            spans = np.array([abs(int(edge["target"]) - current) for edge in available], dtype=float)
-            span_scale = spans / max(float(np.max(spans)), 1.0)
-            weights = np.array([max(1e-6, float(edge["score"])) for edge in available])
-            weights *= 1.0 + config.long_branch_preference * span_scale
-            weights /= np.sum(weights)
-            chosen = available[int(rng.choice(len(available), p=weights))]
+            spans = [abs(int(edge["target"]) - current) for edge in available]
+            maximum_span = max(max(spans), 1)
+            weights = [
+                max(1e-6, float(edge["score"]))
+                * (1.0 + config.long_branch_preference * span / maximum_span)
+                for edge, span in zip(available, spans)
+            ]
+            chosen = available[rng.weighted_index(weights)]
             next_beat = int(chosen["target"])
             edge_score = float(chosen["score"])
             decision = "jump"
+            chosen_edge = {
+                key: chosen[key]
+                for key in (
+                    "type",
+                    "source",
+                    "target",
+                    "score",
+                    "distance",
+                    "temporal_distance_beats",
+                    "components",
+                )
+                if key in chosen
+            }
             recent.append(next_beat)
             skipped_opportunities = 0
         elif available:
@@ -77,6 +131,12 @@ def make_plan(
         if next_beat >= len(beats):
             next_beat = 0
             decision = "restart_fallback"
+            chosen_edge = {
+                "type": "restart_fallback",
+                "source": current,
+                "target": next_beat,
+                "score": 0.0,
+            }
             skipped_opportunities = 0
         decisions.append(
             {
@@ -89,6 +149,7 @@ def make_plan(
                 "next_beat": next_beat,
                 "branch_probability": probability,
                 "edge_score": edge_score,
+                "edge": chosen_edge,
             }
         )
         output_time += beat_duration
@@ -96,6 +157,10 @@ def make_plan(
     return {
         "schema_version": PLAN_SCHEMA_VERSION,
         "artifact_type": "plan",
+        "stage": "abstract",
+        "plan_semantics_version": "beat-then-edge-v1",
+        "plan_semantics": "Each decision plays beat_index, then follows edge to next_beat.",
+        "random_generator": PortableRng.generator_name,
         "analysis_artifact_id": analysis.get("artifact_id"),
         "graph_artifact_id": graph.get("artifact_id"),
         "source_fingerprint": analysis.get("source_fingerprint"),
