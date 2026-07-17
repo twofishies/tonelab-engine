@@ -19,6 +19,7 @@ export type Beat = {
 export type Edge = {
   type: "sequential" | "jump" | "restart_fallback";
   source: number;
+  matched_source?: number;
   target: number;
   score: number;
   distance?: number;
@@ -180,7 +181,9 @@ export class TraversalSession {
     let edgeScore: number | null = null;
     let edge: Edge = { type: "sequential", source: this.current, target: nextBeat, score: 1 };
     if (takeJump) {
-      const spans = available.map((candidate) => Math.abs(candidate.target - this.current));
+      const spans = available.map((candidate) =>
+        Math.abs(candidate.temporal_distance_beats ?? candidate.target - this.current),
+      );
       const maximumSpan = Math.max(...spans, 1);
       const weights = available.map((candidate, index) =>
         Math.max(1e-6, candidate.score)

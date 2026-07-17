@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 
 
 ANALYSIS_SCHEMA_VERSION = "1.1.0"
-GRAPH_SCHEMA_VERSION = "1.1.0"
+GRAPH_SCHEMA_VERSION = "1.2.0"
 PLAN_SCHEMA_VERSION = "1.1.0"
 # Kept as an import-compatible alias for the analysis modules.
 SCHEMA_VERSION = ANALYSIS_SCHEMA_VERSION
@@ -273,8 +273,15 @@ def check_graph(value: dict[str, Any], analysis: dict[str, Any] | int | None = N
             if target != source + 1:
                 errors.append(f"edge {index} is not a valid sequential edge")
         elif edge.get("type") == "jump":
+            matched_source = edge.get("matched_source", source)
+            separation_source = matched_source if isinstance(matched_source, int) else source
+            if value.get("schema_version") == GRAPH_SCHEMA_VERSION:
+                if matched_source not in range(count):
+                    errors.append(f"jump edge {index} matched_source is out of range")
+                elif not isinstance(source, int) or matched_source != (source + 1) % count:
+                    errors.append(f"jump edge {index} must branch immediately before matched_source")
             minimum = int(value.get("parameters", {}).get("min_separation", 0))
-            if abs(target - source) < minimum:
+            if isinstance(target, int) and isinstance(separation_source, int) and abs(target - separation_source) < minimum:
                 errors.append(f"jump edge {index} violates min_separation")
             if value.get("parameters", {}).get("reverse_only") and target >= source:
                 errors.append(f"jump edge {index} violates reverse_only")

@@ -1,6 +1,6 @@
 # Implementation status
 
-## Current workstream: reproducibility foundation
+## Completed workstream: reproducibility foundation
 
 Completed on 2026-07-16:
 
@@ -25,7 +25,6 @@ Still outstanding in baseline-hardening milestone M0:
 
 - a validated TOML profile/configuration system;
 - tempo, meter, and first-downbeat overrides;
-- full all-sample benchmark orchestration;
 - CI, linting, typing, migrations, and formal exit-code mapping;
 - expanded decode fallback and signal-quality validation.
 
@@ -50,9 +49,11 @@ quality win until the listening template is scored.
 
 Still required before this slice is quality-qualified:
 
-- run paired whole-beat-versus-boundary listening passes on every sample;
+- score the generated paired whole-beat-versus-boundary listening sets on every
+  sample;
 - retain structured ratings and tune only from reproducible audition evidence;
-- implement adaptive crossfades after the fixed 10 ms baseline is rated.
+- compare the already-implemented adaptive render treatment against the fixed
+  10 ms baseline without changing traversal decisions.
 
 ## Completed workstream: stronger rhythm/downbeat backend
 
@@ -122,10 +123,77 @@ Offline adaptive rendering remains the audible-quality reference. The live
 player deliberately uses a shorter fixed treatment and does not claim PCM
 fingerprint equivalence between Web Audio decoding and libsndfile decoding.
 
-## Next workstream: benchmark and quality acceptance harness
+## Completed workstream: benchmark and quality acceptance harness
 
-Run all bundled samples through analysis, graph construction, diagnostics,
-audition manifests, traversal/render validation, and structured listening
-ratings. Aggregate rhythm stability, graph density, transition score strata,
-and human cut-quality ratings into a single reproducible report before tuning
-weights or thresholds.
+Completed:
+
+- a deterministic, resumable `tonelab benchmark` corpus runner with per-stage
+  checkpoints and failure isolation;
+- analysis/graph/schema validation, diagnostics, 15 stratified auditions,
+  three seeded two-minute mixes, and a ten-minute reliability render per track;
+- automated balanced-profile graph gates for density, source coverage, span,
+  local-jump fraction, meter position, target suppression, and reverse edges;
+- canonical environment/config/source provenance and aggregate JSON/Markdown
+  reporting;
+- linear-output renderer assembly, replacing repeated whole-mix copying that
+  made long reliability renders grow quadratically.
+
+The full bundled corpus completed on 2026-07-16: five MP3s, 2,257 detected
+beats, 75 audition clips, 15 two-minute mixes, and five ten-minute reliability
+renders. All five workflows completed without failure and all five graphs pass
+the automated balanced-profile gates. Meter confidence remains weak on three
+tracks (0.027, 0.179, and 0.057), so graph validity is not being presented as
+proof of downbeat correctness. Listening acceptance is intentionally pending at
+0/75 ratings.
+
+## Current workstream: scored listening and configuration profiles
+
+Implemented tooling:
+
+- strict packaged TOML profiles for `balanced`, `conservative`, `exploratory`,
+  and `reverse`;
+- CLI-over-config-over-profile precedence for analysis, graph, traversal, and
+  render policy, with unknown keys rejected;
+- resolved profile provenance embedded in analysis, graph, and plan artifacts;
+- configurable whole, boundary, and transition-mix weights rather than hidden
+  similarity constants;
+- deterministic blinded `paired-audition` clips comparing a boundary-ranked
+  target with the best eligible whole-beat-only target for the same source;
+- paired preference aggregation for the 70% tie-or-improve gate.
+
+The refreshed five-track benchmark contains all 75 ordinary transition-rating
+items and all 75 blinded paired preferences. It completed with five workflows
+and five graph-gate passes; both human score sets remain 0/75 pending review.
+
+Still human-blocked rather than implementation-blocked: complete the generated
+five-point transition ratings and paired A/B preferences, then tune weights only
+from retained evidence. No algorithmic score is allowed to stand in for this
+listening gate.
+
+## Added post-1.0 capability roadmap
+
+The specification now carries explicit future contracts for scoped key/scale
+detection, nondestructive note/scale transformation, composable song views, a
+stable experiment/event API, and the classic Infinite Jukebox donut. “Wildcards”
+is retained as a research item, provisionally covering selector predicates or
+dynamic graph targets; its deterministic behavior and safety boundary must be
+defined before implementation.
+
+## Completed defect correction: branch before the matched beat
+
+Graph 1.2 now distinguishes the played edge `source` from `matched_source`, the
+upcoming beat whose descriptors match the target. Branches leave the preceding
+beat, so the matched source beat is replaced rather than heard immediately
+before its similar target. Whole/meter scoring uses `matched_source`; directional
+boundary scoring uses the actual preceding-beat exit. The final beat wraps as
+the predecessor of beat zero for scored infinite playback.
+
+Meter alignment is profile/CLI configurable from 0 (ignored) to 1 (strict,
+default), stored in graph parameters, and exposed as a browser slider that
+rebuilds the graph from retained local analysis without re-uploading audio.
+
+Fresh Graph 1.2 validation on all five bundled MP3s completed without failure
+and retained five of five balanced graph-gate passes. A representative
+`10 S.M.L.mp3` 30-second render produced a valid linked plan with ten jumps; its
+recorded decisions confirm that each `matched_source` is skipped when its target
+is selected.

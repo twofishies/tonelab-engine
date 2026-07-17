@@ -23,10 +23,44 @@ def test_graph_obeys_separation_caps_and_density(beat_analysis: dict[str, object
     graph = build_graph(beat_analysis, config)
     jumps = [edge for edge in graph["edges"] if edge["type"] == "jump"]
     assert jumps
-    assert all(abs(edge["target"] - edge["source"]) >= 8 for edge in jumps)
+    assert all(abs(edge["target"] - edge["matched_source"]) >= 8 for edge in jumps)
+    assert all(
+        edge["matched_source"] == (edge["source"] + 1) % len(beat_analysis["beats"])
+        for edge in jumps
+    )
     for source in range(len(beat_analysis["beats"])):
         assert sum(edge["source"] == source for edge in jumps) <= 2
     assert graph["parameters"]["threshold_mode"] == "auto_density"
+
+
+def test_default_graph_matches_bar_position_before_moving_branch_earlier(
+    beat_analysis: dict[str, object],
+) -> None:
+    graph = build_graph(beat_analysis, GraphConfig(threshold=1.0))
+    jumps = [edge for edge in graph["edges"] if edge["type"] == "jump"]
+    beats = beat_analysis["beats"]
+    assert jumps
+    assert all(edge["matched_source"] == (edge["source"] + 1) % len(beats) for edge in jumps)
+    assert all(
+        beats[edge["matched_source"]]["beat_in_bar"] == beats[edge["target"]]["beat_in_bar"]
+        for edge in jumps
+    )
+
+
+def test_meter_alignment_strength_penalises_but_can_allow_mismatch(
+    beat_analysis: dict[str, object],
+) -> None:
+    left = deepcopy(beat_analysis["beats"][0])
+    right = deepcopy(left)
+    right["beat_in_bar"] = 1
+    stats = fit_stats(beat_analysis["beats"])
+    strict = distance_components(left, right, stats)
+    preferred = distance_components(left, right, stats, meter_alignment_strength=0.5)
+    ignored = distance_components(left, right, stats, meter_alignment_strength=0.0)
+    assert strict["total"] == float("inf")
+    assert preferred["meter_alignment"] == 0.0
+    assert preferred["meter_penalty"] > 0.0
+    assert preferred["total"] > ignored["total"]
 
 
 def test_reverse_only_graph(beat_analysis: dict[str, object]) -> None:

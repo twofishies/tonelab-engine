@@ -41,9 +41,22 @@ tonelab diagnostics "samples/10 Violently Happy.mp3" analysis.json graph.json \
 tonelab compare-beats analysis.json 32 104
 tonelab audition "samples/10 Violently Happy.mp3" analysis.json graph.json \
   --best 5 --median 5 --worst 5 --out-dir auditions
+tonelab paired-audition "samples/10 Violently Happy.mp3" analysis.json graph.json \
+  --best 5 --median 5 --worst 5 --out-dir paired-auditions
 tonelab validate analysis.json graph.json
 tonelab serve --port 8765
+
+# Run or resume the complete bundled-sample acceptance workload
+tonelab benchmark samples --out-dir artifacts/benchmark-balanced
 ```
+
+The benchmark command is resumable. It analyzes every supported file in the
+directory, builds and validates its graph, produces diagnostics and 15
+best/median/worst auditions, renders three seeded two-minute mixes plus one
+ten-minute reliability mix, and writes `manifest.json` and `report.md`. Existing
+valid stage outputs are reused; pass `--force` only when a clean rerun is
+intentional. The generated ratings templates must still be scored by a human
+before listening-quality gates can pass.
 
 Rhythm backend and override examples:
 
@@ -72,6 +85,35 @@ falls back. See the official [madmom downbeat documentation](https://madmom.read
 and [Essentia RhythmExtractor2013 reference](https://essentia.upf.edu/reference/std_RhythmExtractor2013.html).
 
 The same commands work without installation via `python -m tonelab`.
+
+## Versioned configuration profiles
+
+The public analysis, similarity, graph, traversal, and rendering policies now
+live in four packaged TOML profiles: `balanced` (default), `conservative`,
+`exploratory`, and `reverse`. Inspect one with:
+
+```bash
+tonelab profile list
+tonelab profile show conservative
+tonelab build-graph analysis.json --profile conservative --out graph.json
+```
+
+A strict partial TOML file can override a named profile. Command-line values
+win over that file, and unknown TOML keys are errors:
+
+```toml
+profile = "balanced"
+
+[graph]
+target_branches = 0.9
+
+[similarity]
+whole_mix = 0.7
+boundary_mix = 0.3
+```
+
+Use it with `--config experiment.toml`. Resolved policy values—not the local
+configuration path—are embedded in generated artifacts for reproducibility.
 
 ## Browser visualiser and live player
 
@@ -109,9 +151,18 @@ input PCM matches the fingerprint stored by analysis; the explicit
 or source substitutions.
 
 Useful graph controls include `--threshold`, `--target-branches`,
-`--min-separation`, `--reverse-only`, and `--allow-meter-mismatch`. With no
-explicit threshold, the builder chooses an auditable threshold that approaches
+`--min-separation`, `--reverse-only`, and `--meter-alignment-strength`. Strength
+`1` (default) requires the replacement and target to occupy the same beat in the
+bar; `0` ignores bar position, with intermediate values applying a preference.
+The browser exposes the same control as **Match beat in bar** and rebuilds only
+the graph when it changes. With no explicit threshold, the builder chooses an
+auditable threshold that approaches
 the requested average jump density while retaining per-source caps.
+
+Jump similarity describes replacement of an upcoming beat. If 8:4 matches
+20:4, the graph branches after 8:3 so the listener hears 8:1,2,3 then 20:4—not
+8:4 followed by a duplicate-sounding 20:4. Graph artifacts retain both the
+playable `source` and the evidence-bearing `matched_source`.
 
 ## Outputs
 
@@ -134,8 +185,15 @@ the requested average jump density while retaining per-source caps.
 - `auditions/`: selected or ranked context WAVs plus a canonical manifest with
   every score component and exact source ranges, and an editable five-point
   listening-ratings template bound to the manifest ID.
+- `paired-auditions/`: blinded A/B clips comparing the boundary-ranked target
+  against the best whole-beat-only target for the same source beat, a canonical
+  assignment manifest, and a preference template accepting `a`, `b`, or `tie`.
 - `rhythm-comparison.json`: availability, tempo/meter/confidence summaries, and
   pairwise beat/downbeat agreement for each installed local backend.
+- `artifacts/benchmark-balanced/`: a canonical, resumable corpus manifest,
+  compact Markdown report, per-track diagnostics/auditions, seeded mixes, and
+  long reliability renders. Benchmark metadata records the source fingerprint,
+  profile, seeds, platform, dependency versions, and Git revision.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for algorithms, the exact distance
 formula, phases, validation strategy, known risks, and future work.

@@ -17,6 +17,19 @@ match. A jump `i -> j` therefore means that beat `i` is heard, then playback
 begins at beat `j`. Neither Python nor the browser may reinterpret the target as
 `j + 1`.
 
+Graph 1.2 separates the playable edge source from the beat used to find the
+match. For a jump edge:
+
+- `source` is the beat heard immediately before the cut;
+- `matched_source` is the next chronological beat, `(source + 1) mod N`, whose
+  musical content was compared with `target`;
+- `target` replaces `matched_source` in playback.
+
+Thus a match between 8:4 and 20:4 is represented as an edge from 8:3 to 20:4.
+The plan still plays its source beat then follows its edge, yielding 8:1, 8:2,
+8:3, 20:4 rather than playing both 8:4 and 20:4. At track end, the final beat is
+the predecessor of beat zero, so the same rule also supports scored looping.
+
 ## Abstract and rendered stages
 
 Both stages use plan schema 1.1 and the same ordered decisions.

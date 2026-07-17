@@ -28,7 +28,7 @@ tonelab = "tonelab.cli:main"
 include = ["tonelab*"]
 
 [tool.setuptools.package-data]
-tonelab = ["web_static/*.html", "web_static/*.css", "web_static/*.js"]
+tonelab = ["web_static/*.html", "web_static/*.css", "web_static/*.js", "profiles/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

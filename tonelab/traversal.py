@@ -100,7 +100,10 @@ def make_plan(
             "score": 1.0,
         }
         if take_jump:
-            spans = [abs(int(edge["target"]) - current) for edge in available]
+            spans = [
+                abs(int(edge.get("temporal_distance_beats", int(edge["target"]) - current)))
+                for edge in available
+            ]
             maximum_span = max(max(spans), 1)
             weights = [
                 max(1e-6, float(edge["score"]))
@@ -116,6 +119,7 @@ def make_plan(
                 for key in (
                     "type",
                     "source",
+                    "matched_source",
                     "target",
                     "score",
                     "distance",
@@ -154,7 +158,7 @@ def make_plan(
         )
         output_time += beat_duration
         current = next_beat
-    return {
+    result = {
         "schema_version": PLAN_SCHEMA_VERSION,
         "artifact_type": "plan",
         "stage": "abstract",
@@ -176,3 +180,6 @@ def make_plan(
         },
         "decisions": decisions,
     }
+    if graph.get("profile") is not None:
+        result["profile"] = graph["profile"]
+    return result

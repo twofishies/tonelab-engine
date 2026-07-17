@@ -89,7 +89,7 @@ export class TraversalSession {
         let edgeScore = null;
         let edge = { type: "sequential", source: this.current, target: nextBeat, score: 1 };
         if (takeJump) {
-            const spans = available.map((candidate) => Math.abs(candidate.target - this.current));
+            const spans = available.map((candidate) => Math.abs(candidate.temporal_distance_beats ?? candidate.target - this.current));
             const maximumSpan = Math.max(...spans, 1);
             const weights = available.map((candidate, index) => Math.max(1e-6, candidate.score)
                 * (1 + this.config.longBranchPreference * (spans[index] ?? 0) / maximumSpan));

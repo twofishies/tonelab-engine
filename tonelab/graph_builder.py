@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -11,7 +11,7 @@ import numpy as np
 
 from . import __version__
 from .schema import GRAPH_SCHEMA_VERSION, check_analysis, finalize_artifact, read_json, write_json
-from .similarity import distance_components, fit_stats, formula_metadata
+from .similarity import SimilarityConfig, distance_components, fit_stats, formula_metadata
 
 
 @dataclass(slots=True)
@@ -23,30 +23,48 @@ class GraphConfig:
     target_suppression_radius: int = 2
     reverse_only: bool = False
     allow_meter_mismatch: bool = False
+    meter_alignment_strength: float = 1.0
+    similarity: SimilarityConfig = field(default_factory=SimilarityConfig)
+    profile: dict[str, Any] | None = None
 
 
 def _candidate_edges(beats: list[dict[str, Any]], config: GraphConfig) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not 0.0 <= config.meter_alignment_strength <= 1.0:
+        raise ValueError("meter_alignment_strength must be between 0 and 1")
     stats = fit_stats(beats)
     candidates: list[dict[str, Any]] = []
-    for source in range(len(beats)):
+    # A candidate says "replace the upcoming matched beat with this target".
+    # The playable edge therefore leaves the preceding beat, preserving the
+    # beat-then-edge traversal contract without playing the match twice.
+    for matched_source in range(len(beats)):
+        source = (matched_source - 1) % len(beats)
         for target in range(len(beats)):
-            separation = abs(source - target)
+            separation = abs(matched_source - target)
             if separation < config.min_separation:
+                continue
+            if target == source:
                 continue
             if config.reverse_only and target >= source:
                 continue
             components = distance_components(
-                beats[source], beats[target], stats, allow_meter_mismatch=config.allow_meter_mismatch
+                beats[matched_source],
+                beats[target],
+                stats,
+                allow_meter_mismatch=config.allow_meter_mismatch,
+                meter_alignment_strength=config.meter_alignment_strength,
+                transition_left=beats[source],
+                config=config.similarity,
             )
             if not np.isfinite(components["total"]):
                 continue
             candidates.append(
                 {
                     "source": source,
+                    "matched_source": matched_source,
                     "target": target,
                     "distance": components["total"],
                     "score": max(0.0, 1.0 - components["total"]),
-                    "temporal_distance_beats": target - source,
+                    "temporal_distance_beats": target - matched_source,
                     "components": {key: value for key, value in components.items() if key != "total"},
                 }
             )
@@ -127,7 +145,17 @@ def build_graph(analysis: dict[str, Any], config: GraphConfig | None = None) -> 
         {
             "index": index,
             "candidate_jumps": [
-                {key: edge[key] for key in ("target", "score", "distance", "temporal_distance_beats", "components")}
+                {
+                    key: edge[key]
+                    for key in (
+                        "matched_source",
+                        "target",
+                        "score",
+                        "distance",
+                        "temporal_distance_beats",
+                        "components",
+                    )
+                }
                 for edge in jump_edges
                 if int(edge["source"]) == index
             ],
@@ -179,13 +207,17 @@ def build_graph(analysis: dict[str, Any], config: GraphConfig | None = None) -> 
             "target_suppression_radius": config.target_suppression_radius,
             "reverse_only": config.reverse_only,
             "allow_meter_mismatch": config.allow_meter_mismatch,
+            "meter_alignment_strength": config.meter_alignment_strength,
         },
-        "similarity": {**formula_metadata(), "normalisation_statistics": normalisation},
+        "jump_semantics_version": "branch-before-matched-beat-v1",
+        "similarity": {**formula_metadata(config.similarity), "normalisation_statistics": normalisation},
         "beats": by_beat,
         "edges": [*sequential, *jump_edges],
         "statistics": statistics,
         "warnings": warnings,
     }
+    if config.profile is not None:
+        result["profile"] = config.profile
     if analysis.get("artifact_id") and analysis.get("source_fingerprint"):
         return finalize_artifact(result, "graph", GRAPH_SCHEMA_VERSION)
     # Legacy 1.0 analyses remain usable, but cannot provide fingerprint linkage.

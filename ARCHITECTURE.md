@@ -160,12 +160,22 @@ excluded when alternatives exist. The final beat must jump if it has an edge;
 otherwise traversal restarts at beat zero and records the fallback. A supplied
 random seed makes the complete edit decision list deterministic.
 
+Graph 1.2 treats similarity as replacement of an upcoming beat. It compares
+`matched_source` with `target`, but attaches the playable edge to the immediately
+preceding beat (wrapping the final beat before beat zero). Whole-beat and meter
+terms use the matched beat; the directional boundary term uses the actual
+preceding-beat exit and target entry. This preserves `beat-then-edge-v1` while
+avoiding the perceptual duplicate caused by hearing both similar beats.
+
 The renderer slices the original decoded signal using beat times. Sequential
 edges remain sample-contiguous with no fade. Discontinuous jump/restart edges use
 an adaptive equal-power overlap (4–30 ms), a bounded ±3 ms multichannel cut
 search, and an optional ±3 dB target-entry gain ramp. All treatment is recorded
 in plan 1.1. A global peak safety gain is applied only when needed and is also
 recorded. Hard and fixed modes remain available for controlled comparisons.
+Output storage is allocated once and each beat is placed directly; only the
+small overlap window is blended. This keeps long-render assembly linear in
+output duration rather than repeatedly copying the accumulated mix.
 
 ## JSON schema
 
@@ -173,6 +183,20 @@ Machine-readable draft-2020-12 schemas live in `schema/analysis.schema.json` and
 `schema/graph.schema.json`. Timing objects contain `start`, `duration`, and
 `confidence`. Segment objects expose Echo Nest-inspired `pitches`, `timbre`,
 `loudness_start`, `loudness_max`, `loudness_max_time`, and `loudness_end`.
+
+## Configuration profiles
+
+Packaged TOML profiles are strict policy bundles covering analysis, similarity,
+graph construction, traversal, rendering, and diagnostics. Resolution order is
+CLI override, then partial custom TOML, then named packaged profile. Unknown
+keys and invalid ranges/weight sums fail before audio work begins. Artifacts
+store the resolved semantic values and profile schema version; local TOML paths
+are display provenance only and do not participate in content identity.
+
+The similarity layer receives an immutable configuration object. Whole-beat,
+boundary-component, whole/boundary-mix, and meter-penalty weights therefore
+share one auditable code path for production profiles and the whole-only paired
+listening baseline.
 Beats contain meter mapping, segment indices, descriptors, and (after graph
 building) candidates in the separate graph document. The split prevents graph
 tuning from rewriting the expensive analysis artifact.
@@ -236,11 +260,18 @@ dataset and learned metric. Outputs: benchmark reports and versioned profiles.
 Risks: overfitting a small listening set and platform variability. Validation:
 fixture corpus, annotated beats, ABX transition ratings, regression thresholds.
 
+The initial benchmark harness now checkpoints and resumes every corpus stage,
+records the Git/dependency/platform/config/source provenance, validates every
+artifact and render plan, and emits both a canonical manifest and a compact
+Markdown report. Automated graph gates are separate from human transition
+ratings: a structurally valid graph cannot satisfy audible-quality acceptance.
+
 ## Validation, tests, and listening workflow
 
 Automated tests cover synthetic 120 BPM tracking, feature shapes/finite values,
 distance symmetry, temporal/meter constraints, density caps, seeded traversal,
-JSON schema, and a synthetic WAV end-to-end run. Practical evaluation should
+JSON schema, synthetic WAV end-to-end runs, benchmark resumption/failure
+checkpoints, and exact graph-gate boundaries. Practical evaluation should
 include loop-heavy electronic music, repeated-chorus pop, lyric-heavy songs,
 and rubato/weak-tempo edge cases.
 
@@ -274,9 +305,11 @@ vocal detector.
 
 ## Next improvements
 
-Highest-value next steps are an optional madmom/Essentia downbeat backend,
-adaptive crossfades, recurrence-based section labels, and eventually a small
-browser visualiser. Boundary descriptors and selected/best/median/worst audition
-commands are now implemented. ANN matters only for unusually long inputs.
+Highest-value next steps are completing the generated human ratings, adding a
+paired whole-beat baseline to the listening schema, and promoting the accepted
+settings into validated versioned TOML profiles. The optional madmom/Essentia
+adapters, adaptive crossfades, browser visualiser, boundary descriptors, and
+selected/best/median/worst audition workflow are implemented. Recurrence-based
+section labels remain useful; ANN matters only for unusually long inputs.
 Beat-synchronous learned embeddings and user-rated metric learning should wait
-until deterministic listening data exists.
+until enough deterministic listening data exists.

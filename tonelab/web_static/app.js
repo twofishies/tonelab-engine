@@ -17,6 +17,7 @@ let audioBuffer = null;
 let waveform = null;
 let selectedBeat = 0;
 let currentBeat = null;
+let currentJobId = null;
 let player = null;
 let loadGeneration = 0;
 const fmt = (value, digits = 2) => typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
@@ -110,7 +111,7 @@ function updateInspector() {
         const whole = edge.components?.whole;
         return `<div class="candidate">
       <span class="rank">${index + 1}</span>
-      <span><strong>Beat ${edge.target}</strong><small>${edge.temporal_distance_beats ?? edge.target - edge.source} beats</small></span>
+      <span><strong>Target ${edge.target}</strong><small>replaces beat ${edge.matched_source ?? edge.source} · ${edge.temporal_distance_beats ?? edge.target - edge.source} beats</small></span>
       <span class="score">${fmt(edge.score, 3)}<small>score</small></span>
       <span class="component">${fmt(boundary, 3)}<small>boundary</small></span>
       <span class="component">${fmt(whole, 3)}<small>whole</small></span>
@@ -270,6 +271,7 @@ async function loadAudioFile(file) {
     player = null;
     analysis = null;
     graph = null;
+    currentJobId = null;
     audioBuffer = null;
     waveform = null;
     selectedBeat = 0;
@@ -299,6 +301,7 @@ async function loadAudioFile(file) {
         const created = await response.json();
         if (!created.job_id)
             throw new Error("analysis request did not return a job ID");
+        currentJobId = created.job_id;
         const completed = await waitForAnalysis(created.job_id, generation);
         if (generation !== loadGeneration)
             return;
@@ -404,6 +407,43 @@ document.querySelectorAll("input[type=range]").forEach((input) => {
     refresh();
 });
 byId("reverse-only").addEventListener("change", () => player?.updateConfig(traversalConfig()));
+byId("meter-alignment").addEventListener("change", () => {
+    void rebuildGraphForMeterPreference();
+});
+async function rebuildGraphForMeterPreference() {
+    if (!(currentJobId && analysis))
+        return;
+    const generation = loadGeneration;
+    player?.stop();
+    player = null;
+    updatePlayAvailability();
+    const strength = Number(byId("meter-alignment").value);
+    setAnalysisProgress("Updating jump map", "Applying your beat-in-bar preference.", 0.7, "working");
+    try {
+        const response = await fetch(`/api/jobs/${encodeURIComponent(currentJobId)}/graph?meter_alignment_strength=${encodeURIComponent(String(strength))}`, { method: "POST" });
+        if (!response.ok)
+            throw new Error(`graph update failed with ${response.status}`);
+        const completed = await waitForAnalysis(currentJobId, generation);
+        if (generation !== loadGeneration || !completed.result)
+            return;
+        const nextGraph = completed.result.graph;
+        const errors = validateGraph(nextGraph);
+        if (errors.length)
+            throw new Error(errors.join("; "));
+        graph = nextGraph;
+        setAnalysisProgress("Ready to remix", "The jump map now uses your beat-in-bar preference.", 1, "ready");
+        updateSummary();
+        updateInspector();
+        drawTimeline();
+    }
+    catch (error) {
+        console.error("ToneLab graph rebuild failed", error);
+        setAnalysisProgress("Couldn’t update the jump map", "Your existing analysis is still available.", 1, "error");
+    }
+    finally {
+        updatePlayAvailability();
+    }
+}
 function updatePlayAvailability() {
     const disabled = !(analysis && graph && audioBuffer);
     byId("play-button").disabled = disabled;

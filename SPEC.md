@@ -281,8 +281,9 @@ as the CLI and MUST NOT depend on private Python in-memory state.
 - **SIM-004:** Chroma uses cosine distance. Timbre/spectral vectors use robust
   median/IQR standardisation and clipped RMS Euclidean distance. Loudness uses
   clipped robust-z difference. Duration uses symmetric absolute log ratio.
-- **SIM-005:** Same position in bar MUST be a hard default constraint. Relaxed
-  meter mode MUST be explicit and apply a stored penalty.
+- **SIM-005:** Same position in bar MUST be a hard default constraint. A stored
+  meter-alignment strength from 0 (ignore position) to 1 (strict same position)
+  MUST allow explicit relaxation; intermediate values apply a stored penalty.
 - **SIM-006:** Default candidates MUST be separated by at least eight beats.
   Sequential edges are never jump candidates.
 - **SIM-007:** Target-neighbour suppression MUST retain only the best candidate
@@ -299,6 +300,11 @@ as the CLI and MUST NOT depend on private Python in-memory state.
 - **GRF-002:** A jump edge `i -> j` has one fixed meaning: after beat `i` has
   played, playback begins at the start of beat `j`. The renderer, EDL, UI, and
   plots MUST use this convention.
+- **GRF-002A:** Similarity matches an upcoming `matched_source` beat against the
+  target, but the playable edge source MUST be the immediately preceding beat.
+  The target replaces—not follows—the matched beat. Edges MUST store both roles,
+  and boundary scoring MUST compare the actual preceding-beat exit with the
+  target entry. The track-final beat is the predecessor of beat zero.
 - **GRF-003:** Graph building MUST support exact threshold, target average
   branch density, maximum branches per source, minimum separation, reverse-only,
   forward-only, and bidirectional policies.
@@ -455,7 +461,7 @@ The existing 1.0 shape remains readable. Analysis 1.1 MUST add:
 - counters for fallbacks/empty intervals;
 - explicit meter state: `known`, `inferred`, `overridden`, or `unstable`.
 
-### 7.3 Graph 1.1 additions
+### 7.3 Graph 1.1 and 1.2 additions
 
 Graph 1.1 MUST add:
 
@@ -465,6 +471,11 @@ Graph 1.1 MUST add:
 - boundary score components;
 - candidate counts after each rule;
 - expanded degree, direction, section, and loop statistics.
+
+Graph 1.2 adds `jump_semantics_version: branch-before-matched-beat-v1` and a
+required `matched_source` on jump edges. For an `N`-beat analysis it satisfies
+`matched_source = (source + 1) mod N`; meter compatibility and musical
+similarity use `matched_source`, while rendering cuts after `source`.
 
 ### 7.4 Plan 1.0
 
@@ -830,3 +841,91 @@ ToneLab 1.0 is complete only when:
 7. exact commands from the README work from a clean checkout; and
 8. limitations—especially meter inference, vocal transitions, codec support,
    and non-semantic section labels—remain prominent and honest.
+
+## 17. Post-1.0 capability roadmap
+
+These capabilities are required design directions, but they do not weaken the
+1.0 correctness and listening gates. Each must extend the same versioned
+artifact contracts rather than creating a private parallel analysis format.
+
+### 17.1 Scoped key and scale detection
+
+- **FUT-KEY-001:** Key estimation MUST accept an explicit time scope: beat range,
+  bar, detected section, arbitrary interval, or entire track.
+- **FUT-KEY-002:** Results MUST contain tonic, mode/scale hypothesis, confidence,
+  pitch-class distribution, tuning reference, algorithm/version, and an
+  `unknown`/ambiguous result. A single forced label is not acceptable.
+- **FUT-KEY-003:** Beat-sized scopes SHOULD expose note/pitch-class activity and
+  harmonic compatibility rather than claim a stable key from too little audio.
+- **FUT-KEY-004:** Initial 24-key major/minor detection MAY use aggregated chroma
+  and published key templates. Pentatonic, modal, harmonic/melodic minor, and
+  named scales such as Hungarian minor require a versioned scale-template bank
+  and multi-hypothesis scores.
+
+### 17.2 Nondestructive pitch and mode transformation
+
+- **FUT-PITCH-001:** Every transformation MUST be a separate, seeded render plan
+  that references source analysis IDs; detected pitches and source audio remain
+  immutable.
+- **FUT-PITCH-002:** Chromatic transposition and mode/scale conversion are
+  distinct. Major-to-minor or pentatonic-to-Hungarian-minor MUST use an explicit
+  pitch-class mapping/rule set, not one global semitone shift.
+- **FUT-PITCH-003:** A selector chooses affected beat/bar/section scopes and note
+  classes. The plan records source and destination pitch classes, cents or
+  semitones, confidence threshold, overlap policy, DSP backend/version, formant
+  policy, and fallback for ambiguous/polyphonic material.
+- **FUT-PITCH-004:** Polyphonic note-selective changes MUST disclose isolation
+  limits. A future source-separation backend may sit behind the same transform
+  contract; whole-mixture shifting is not a substitute for note remapping.
+
+### 17.3 Composable views
+
+- **FUT-VIEW-001:** A view is a nondestructive projection over analysis, graph,
+  plan, or transform artifacts. It may select, filter, order, group, connect, or
+  visually encode atoms without changing their canonical identities.
+- **FUT-VIEW-002:** Built-in ordering keys SHOULD include chronology, similarity
+  to a reference, loudness, dominant pitch class, key compatibility, confidence,
+  section, timbre, spectral properties, and graph connectivity.
+- **FUT-VIEW-003:** View operators MUST compose deterministically and serialize
+  as a small view artifact so an experiment can be shared and replayed.
+- **FUT-VIEW-004:** Views and render/traversal policy remain separate: ordering
+  beat entities by loudness does not rewrite the source beat timeline.
+
+### 17.4 Extension and experiment API
+
+- **FUT-EXT-001:** Publish a stable local library API plus JSON/JSONL event stream
+  for loading artifacts, querying atoms, resolving source sample ranges,
+  applying views, traversing graphs, and reporting trigger events.
+- **FUT-EXT-002:** Extension points MUST be capability-based interfaces for
+  analysis backends, descriptors, similarity terms, graph policies, transforms,
+  views, renderers, and event sinks. Extensions declare versions and required
+  fields and cannot mutate artifacts in place.
+- **FUT-EXT-003:** The “beat balls down a slope” experiment MUST be possible by
+  mapping each stable beat ID to an entity whose collision requests an audio
+  trigger, without importing browser UI or private DSP internals.
+- **FUT-EXT-004:** Trigger scheduling MUST specify latency, overlap, polyphony,
+  voice stealing, gain, and clock semantics so physics/game experiments remain
+  reproducible.
+
+### 17.5 Classic Infinite Jukebox view
+
+- **FUT-JUKE-001:** Provide a donut view with chronological beats around the
+  circumference, current-position animation, bar/section encoding, jump arcs,
+  and selectable beats/edges.
+- **FUT-JUKE-002:** Users can click a beat or edge to request a deterministic
+  jump, enable infinite traversal, change branch probability, inspect the chosen
+  edge, and return to chronological playback.
+- **FUT-JUKE-003:** The donut is one composable view over the shared player and
+  graph contracts, not a second playback engine. Its decisions retain the same
+  seeded plan semantics and event log as other views.
+
+### 17.6 Wildcards research item
+
+“Wildcards” remains deliberately open pending a concrete interaction design.
+The leading interpretation is a selector language for sets such as “any beat in
+this key”, “all loud downbeats”, “any target except this section”, or “every F♯
+activity atom”. A second interpretation is a dynamic graph edge whose target is
+resolved from a predicate at trigger time. Before implementation this item MUST
+define syntax, deterministic resolution, empty/multiple-match behaviour, safety
+limits, and whether wildcards select atoms, transforms, views, or traversal
+targets. It MUST NOT become unrestricted code execution inside profile files.

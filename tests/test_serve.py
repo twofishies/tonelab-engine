@@ -15,6 +15,7 @@ def test_packaged_visualizer_contains_complete_entrypoint() -> None:
     assert "Choose an audio file" in html
     assert "analysis-file" not in html
     assert "./app.js" in html
+    assert 'id="meter-alignment"' in html
 
 
 def test_upload_name_preserves_mp3_extension_and_has_mime_fallback() -> None:
@@ -47,5 +48,37 @@ def test_background_job_analyzes_builds_graph_and_removes_upload(tmp_path: Path,
         while upload_directory.exists() and monotonic() < deadline:
             sleep(0.01)
         assert not upload_directory.exists()
+    finally:
+        manager.shutdown()
+
+
+def test_completed_job_can_rebuild_graph_with_meter_preference(tmp_path: Path, monkeypatch) -> None:
+    upload_directory = tmp_path / "upload"
+    upload_directory.mkdir()
+    upload_path = upload_directory / "track.wav"
+    upload_path.write_bytes(b"audio")
+    analysis = {"artifact_type": "analysis", "beats": [{"index": 0}]}
+    monkeypatch.setattr(serve, "analyze_file", lambda path: analysis)
+    monkeypatch.setattr(
+        serve,
+        "build_graph",
+        lambda value, config: {"strength": config.meter_alignment_strength},
+    )
+    manager = AnalysisJobManager()
+    try:
+        job_id = manager.submit(upload_path, upload_directory, "track.wav")
+        deadline = monotonic() + 3
+        job = manager.get(job_id)
+        while job and job["status"] not in ("complete", "error") and monotonic() < deadline:
+            sleep(0.01)
+            job = manager.get(job_id)
+        assert job is not None and job["status"] == "complete"
+        assert manager.rebuild_graph(job_id, 0.35) == "accepted"
+        job = manager.get(job_id)
+        while job and job["status"] not in ("complete", "error") and monotonic() < deadline:
+            sleep(0.01)
+            job = manager.get(job_id)
+        assert job is not None and job["status"] == "complete"
+        assert job["result"]["graph"] == {"strength": 0.35}
     finally:
         manager.shutdown()

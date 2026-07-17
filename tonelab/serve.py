@@ -82,6 +82,23 @@ class AnalysisJobManager:
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
 
+    def rebuild_graph(self, job_id: str, meter_alignment_strength: float) -> str:
+        """Queue a graph-only refresh while retaining the decoded analysis."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return "not_found"
+            if job.get("status") != "complete" or not job.get("result", {}).get("analysis"):
+                return "not_ready"
+            analysis = job["result"]["analysis"]
+            job.update(
+                status="building_graph",
+                progress=0.72,
+                message="Rebalancing jumps by bar position",
+            )
+        self._executor.submit(self._rebuild_graph, job_id, analysis, meter_alignment_strength)
+        return "accepted"
+
     def _update(self, job_id: str, **values: Any) -> None:
         with self._lock:
             if job_id in self._jobs:
@@ -120,6 +137,33 @@ class AnalysisJobManager:
             )
         finally:
             shutil.rmtree(upload_directory, ignore_errors=True)
+
+    def _rebuild_graph(
+        self,
+        job_id: str,
+        analysis: dict[str, Any],
+        meter_alignment_strength: float,
+    ) -> None:
+        try:
+            graph = build_graph(
+                analysis,
+                GraphConfig(meter_alignment_strength=meter_alignment_strength),
+            )
+            self._update(
+                job_id,
+                status="complete",
+                progress=1.0,
+                message="Ready to remix",
+                result={"analysis": analysis, "graph": graph},
+            )
+        except Exception as exc:
+            self._update(
+                job_id,
+                status="error",
+                progress=1.0,
+                message="This jump map could not be rebuilt",
+                error=f"{type(exc).__name__}: {exc}",
+            )
 
 
 class VisualizerHandler(SimpleHTTPRequestHandler):
@@ -162,6 +206,9 @@ class VisualizerHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib handler API
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/jobs/") and parsed.path.endswith("/graph"):
+            self._handle_graph_rebuild(parsed)
+            return
         if parsed.path != "/api/jobs":
             self._json_response(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
@@ -190,6 +237,30 @@ class VisualizerHandler(SimpleHTTPRequestHandler):
             shutil.rmtree(upload_directory, ignore_errors=True)
             raise
         self._json_response(HTTPStatus.ACCEPTED, {"job_id": job_id})
+
+    def _handle_graph_rebuild(self, parsed: Any) -> None:
+        if not self._origin_is_local():
+            self._json_response(HTTPStatus.FORBIDDEN, {"error": "cross-origin requests are not allowed"})
+            return
+        job_id = parsed.path.removeprefix("/api/jobs/").removesuffix("/graph").strip("/")
+        if not job_id or "/" in job_id:
+            self._json_response(HTTPStatus.NOT_FOUND, {"error": "job not found"})
+            return
+        try:
+            strength = float(parse_qs(parsed.query).get("meter_alignment_strength", ["1"])[0])
+        except (TypeError, ValueError):
+            self._json_response(HTTPStatus.BAD_REQUEST, {"error": "meter alignment strength must be a number"})
+            return
+        if not 0.0 <= strength <= 1.0:
+            self._json_response(HTTPStatus.BAD_REQUEST, {"error": "meter alignment strength must be between 0 and 1"})
+            return
+        outcome = self.job_manager.rebuild_graph(job_id, strength)
+        if outcome == "not_found":
+            self._json_response(HTTPStatus.NOT_FOUND, {"error": "job not found"})
+        elif outcome == "not_ready":
+            self._json_response(HTTPStatus.CONFLICT, {"error": "job is not ready for graph rebuilding"})
+        else:
+            self._json_response(HTTPStatus.ACCEPTED, {"job_id": job_id})
 
     def _origin_is_local(self) -> bool:
         origin = self.headers.get("Origin")

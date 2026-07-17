@@ -1,0 +1,52 @@
+schema_version = 1
+name = "exploratory"
+
+[analysis]
+sample_rate = 22050
+rhythm_backend = "builtin"
+
+[similarity]
+whole_mix = 0.85
+boundary_mix = 0.15
+meter_penalty = 0.25
+
+[similarity.whole_weights]
+chroma = 0.35
+timbre = 0.25
+loudness = 0.10
+duration = 0.10
+context = 0.15
+spectral = 0.05
+
+[similarity.boundary_weights]
+loudness = 0.40
+spectral = 0.30
+transient = 0.20
+waveform = 0.10
+
+[graph]
+target_branches = 2.0
+min_separation = 4
+max_branches_per_beat = 6
+target_suppression_radius = 1
+reverse_only = false
+allow_meter_mismatch = true
+meter_alignment_strength = 0.25
+
+[traversal]
+base_probability = 0.18
+probability_ramp = 0.09
+maximum_probability = 0.85
+recent_target_window = 8
+long_branch_preference = 0.40
+
+[render]
+boundary_mode = "adaptive"
+crossfade_ms = 8.0
+minimum_crossfade_ms = 4.0
+maximum_crossfade_ms = 24.0
+cut_search_ms = 3.0
+maximum_entry_gain_db = 3.0
+
+[diagnostics]
+enabled = true

@@ -232,7 +232,13 @@ def _render_plan(
         }
         transitions.append(transition)
 
-    rendered: np.ndarray | None = None
+    capacity = target_samples if target_samples is not None else sum(
+        max(0, end - start) for start, end in zip(starts, ends)
+    )
+    if capacity <= 0:
+        raise ValueError("Plan produced no audio chunks")
+    rendered = np.zeros((capacity, audio.shape[1]), dtype=np.float32)
+    output_end = 0
     kept: list[dict[str, Any]] = []
     for index, decision in enumerate(decisions):
         start, end = starts[index], ends[index]
@@ -242,17 +248,35 @@ def _render_plan(
         incoming = transitions[index - 1] if index > 0 else None
         gain_db = float(incoming["target_entry_gain_db"]) if incoming else 0.0
         chunk = _apply_entry_gain(chunk, gain_db, sample_rate, config.entry_gain_ramp_ms)
-        overlap = 0 if incoming is None else min(int(incoming["crossfade_samples"]), len(rendered), len(chunk))  # type: ignore[arg-type]
-        output_start = 0 if rendered is None else len(rendered) - overlap
-        rendered = chunk.copy() if rendered is None else _equal_power_join(rendered, chunk, overlap)
-        output_end = len(rendered)
+        overlap = 0 if incoming is None else min(int(incoming["crossfade_samples"]), output_end, len(chunk))
+        output_start = output_end - overlap
+        available = capacity - output_start
+        if available <= 0:
+            break
+        if len(chunk) > available:
+            chunk = chunk[:available]
+            end = start + len(chunk)
+            overlap = min(overlap, len(chunk))
+        if overlap:
+            phase = np.linspace(0.0, np.pi / 2.0, overlap, endpoint=True)
+            fade_out = np.cos(phase)[:, None]
+            fade_in = np.sin(phase)[:, None]
+            existing = np.asarray(rendered[output_start : output_start + overlap], dtype=np.float64)
+            rendered[output_start : output_start + overlap] = np.asarray(
+                existing * fade_out + chunk[:overlap] * fade_in,
+                dtype=np.float32,
+            )
+        remainder_start = output_start + overlap
+        remainder = np.asarray(chunk[overlap:], dtype=np.float32)
+        rendered[remainder_start : remainder_start + len(remainder)] = remainder
+        output_end = output_start + len(chunk)
         if incoming is not None:
             incoming["crossfade_samples"] = overlap
             incoming["crossfade_ms"] = overlap * 1000.0 / sample_rate
             decisions[index - 1]["transition_render"] = incoming
         decision["render"] = {
             "source_start_sample": start,
-            "source_end_sample": end,
+            "source_end_sample": start + len(chunk),
             "output_start_sample": output_start,
             "output_end_sample": output_end,
             "incoming_crossfade_samples": overlap,
@@ -261,16 +285,10 @@ def _render_plan(
         kept.append(decision)
         if target_samples is not None and output_end >= target_samples:
             break
-    if rendered is None:
+    if not kept:
         raise ValueError("Plan produced no audio chunks")
-    if target_samples is not None and len(rendered) > target_samples:
-        rendered = rendered[:target_samples]
-        final = kept[-1]
-        final["render"]["output_end_sample"] = target_samples
-        used = target_samples - int(final["render"]["output_start_sample"])
-        final["render"]["source_end_sample"] = int(final["render"]["source_start_sample"]) + used
     plan["decisions"] = kept
-    return np.asarray(rendered, dtype=np.float32)
+    return rendered[:output_end]
 
 
 def render_from_plan(

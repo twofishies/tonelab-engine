@@ -18,6 +18,23 @@ class SimilarityWeights:
     spectral: float = 0.05
 
 
+@dataclass(frozen=True, slots=True)
+class BoundaryWeights:
+    loudness: float = 0.40
+    spectral: float = 0.30
+    transient: float = 0.20
+    waveform: float = 0.10
+
+
+@dataclass(frozen=True, slots=True)
+class SimilarityConfig:
+    whole_weights: SimilarityWeights = SimilarityWeights()
+    boundary_weights: BoundaryWeights = BoundaryWeights()
+    whole_mix: float = 0.80
+    boundary_mix: float = 0.20
+    meter_penalty: float = 0.35
+
+
 @dataclass(slots=True)
 class RobustStats:
     timbre_median: np.ndarray
@@ -136,7 +153,10 @@ def _robust_scalar_distance(left: float, right: float, scale: float) -> float:
 
 
 def boundary_distance_components(
-    left: dict[str, Any], right: dict[str, Any], stats: RobustStats
+    left: dict[str, Any],
+    right: dict[str, Any],
+    stats: RobustStats,
+    weights: BoundaryWeights | None = None,
 ) -> dict[str, float] | None:
     """Compare source exit to target entry; the operation is directional."""
     left_boundary = left.get("descriptor", {}).get("boundary")
@@ -167,7 +187,13 @@ def boundary_distance_components(
         float(source["edge_slope"]), float(target["edge_slope"]), stats.boundary_edge_slope_scale
     )
     waveform_risk = 0.25 * (dc + zcr + edge_value + edge_slope)
-    total = 0.40 * loudness + 0.30 * spectral + 0.20 * transient + 0.10 * waveform_risk
+    weights = weights or BoundaryWeights()
+    total = (
+        weights.loudness * loudness
+        + weights.spectral * spectral
+        + weights.transient * transient
+        + weights.waveform * waveform_risk
+    )
     return {
         "boundary": float(total),
         "boundary_loudness": loudness,
@@ -188,11 +214,17 @@ def distance_components(
     stats: RobustStats,
     *,
     allow_meter_mismatch: bool = False,
+    meter_alignment_strength: float = 1.0,
+    transition_left: dict[str, Any] | None = None,
+    config: SimilarityConfig | None = None,
 ) -> dict[str, float]:
+    config = config or SimilarityConfig()
+    if not 0.0 <= meter_alignment_strength <= 1.0:
+        raise ValueError("meter_alignment_strength must be between 0 and 1")
     left_descriptor = left["descriptor"]
     right_descriptor = right["descriptor"]
     meter_mismatch = int(left["beat_in_bar"]) != int(right["beat_in_bar"])
-    if meter_mismatch and not allow_meter_mismatch:
+    if meter_mismatch and not allow_meter_mismatch and meter_alignment_strength >= 1.0:
         return {"total": float("inf")}
     chroma = cosine_distance(np.asarray(left_descriptor["pitches"]), np.asarray(right_descriptor["pitches"]))
     timbre = _robust_vector_distance(
@@ -221,8 +253,8 @@ def distance_components(
     spectral = _robust_vector_distance(
         np.asarray(left_descriptor["spectral"]), np.asarray(right_descriptor["spectral"]), stats.spectral_scale
     )
-    meter_penalty = 0.35 if meter_mismatch else 0.0
-    weights = SimilarityWeights()
+    meter_penalty = config.meter_penalty * meter_alignment_strength if meter_mismatch else 0.0
+    weights = config.whole_weights
     whole = (
         weights.chroma * chroma
         + weights.timbre * timbre
@@ -232,7 +264,7 @@ def distance_components(
         + weights.spectral * spectral
         + meter_penalty
     )
-    boundary = boundary_distance_components(left, right, stats)
+    boundary = boundary_distance_components(transition_left or left, right, stats, config.boundary_weights)
     if boundary is None:
         boundary = {
             "boundary": float(whole),
@@ -246,7 +278,7 @@ def distance_components(
             "boundary_edge_slope": 0.0,
             "boundary_fallback": 1.0,
         }
-    total = 0.80 * whole + 0.20 * boundary["boundary"]
+    total = config.whole_mix * whole + config.boundary_mix * boundary["boundary"]
     return {
         "total": float(total),
         "whole": float(whole),
@@ -257,23 +289,29 @@ def distance_components(
         "context": context,
         "spectral": spectral,
         "meter_penalty": meter_penalty,
+        "meter_alignment": 0.0 if meter_mismatch else 1.0,
         **boundary,
     }
 
 
-def formula_metadata() -> dict[str, Any]:
+def formula_metadata(config: SimilarityConfig | None = None) -> dict[str, Any]:
+    config = config or SimilarityConfig()
+    weights = config.whole_weights
+    boundary = config.boundary_weights
     return {
-        "weights": asdict(SimilarityWeights()),
-        "whole_formula": "0.35*chroma + 0.25*timbre + 0.10*loudness + 0.10*duration + 0.15*context + 0.05*spectral + meter_penalty",
-        "boundary_formula": "0.40*boundary_loudness + 0.30*boundary_spectral + 0.20*boundary_transient + 0.10*boundary_waveform_risk",
-        "formula": "0.80*whole + 0.20*boundary",
+        "weights": asdict(weights),
+        "boundary_weights": asdict(boundary),
+        "mix_weights": {"whole": config.whole_mix, "boundary": config.boundary_mix},
+        "whole_formula": f"{weights.chroma:g}*chroma + {weights.timbre:g}*timbre + {weights.loudness:g}*loudness + {weights.duration:g}*duration + {weights.context:g}*context + {weights.spectral:g}*spectral + meter_penalty",
+        "boundary_formula": f"{boundary.loudness:g}*boundary_loudness + {boundary.spectral:g}*boundary_spectral + {boundary.transient:g}*boundary_transient + {boundary.waveform:g}*boundary_waveform_risk",
+        "formula": f"{config.whole_mix:g}*whole + {config.boundary_mix:g}*boundary",
         "boundary_window_seconds": 0.08,
         "boundary_direction": "source exit -> target entry",
         "legacy_fallback": "when boundary-v1 is absent, boundary=whole so total remains the legacy whole-beat distance",
         "normalisation": "per-track median/IQR; robust-vector RMS clipped at 4 IQR",
         "chroma": "cosine distance",
         "duration": "abs(log(duration ratio))/log(1.5), clipped to 1",
-        "meter_penalty": 0.35,
+        "meter_penalty": config.meter_penalty,
     }
 
 
@@ -283,6 +321,7 @@ def compare_beats(
     target: int,
     *,
     allow_meter_mismatch: bool = False,
+    meter_alignment_strength: float = 1.0,
 ) -> dict[str, Any]:
     from .schema import check_analysis
 
@@ -294,7 +333,11 @@ def compare_beats(
         raise IndexError(f"Beat indices must be within 0..{len(beats) - 1}")
     stats = fit_stats(beats)
     components = distance_components(
-        beats[source], beats[target], stats, allow_meter_mismatch=allow_meter_mismatch
+        beats[source],
+        beats[target],
+        stats,
+        allow_meter_mismatch=allow_meter_mismatch,
+        meter_alignment_strength=meter_alignment_strength,
     )
     eligible = np.isfinite(components["total"])
     if not eligible:

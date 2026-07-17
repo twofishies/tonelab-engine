@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 import platform
 import numpy as np
 from scipy.signal import find_peaks
@@ -51,6 +52,7 @@ def analyze_file(
     tempo: float | None = None,
     meter: int | None = None,
     first_downbeat: float | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     source = Path(input_path).resolve()
     original, original_rate = load_audio(source, always_2d=True)
@@ -117,6 +119,7 @@ def analyze_file(
             "rhythm_overrides": rhythm.overrides,
             "feature_backend": "builtin-stft-boundary-v2",
             "boundary_window_seconds": 0.08,
+            **({"profile": profile} if profile is not None else {}),
         },
         "track": {
             "path": str(source),
@@ -159,6 +162,7 @@ def analyze_to_file(
     tempo: float | None = None,
     meter: int | None = None,
     first_downbeat: float | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     result = analyze_file(
         input_path,
@@ -167,6 +171,7 @@ def analyze_to_file(
         tempo=tempo,
         meter=meter,
         first_downbeat=first_downbeat,
+        profile=profile,
     )
     write_json(output_path, result)
     return result
