@@ -54,6 +54,9 @@ _SCHEMA: dict[str, Any] = {
         "maximum_probability": (int, float),
         "recent_target_window": int,
         "long_branch_preference": (int, float),
+        "endless": bool,
+        "endless_long_branch_preference": (int, float),
+        "endless_lookback_beats": int,
     },
     "render": {
         "boundary_mode": str,
@@ -202,8 +205,11 @@ class ResolvedProfile:
 
     def render_kwargs(self, **overrides: Any) -> dict[str, Any]:
         values = self.section("render")
+        traversal_overrides: dict[str, Any] = {}
+        if "endless" in overrides and overrides["endless"] is not None:
+            traversal_overrides["endless"] = overrides.pop("endless")
         values.update({key: value for key, value in overrides.items() if value is not None})
-        values["traversal_config"] = self.traversal_config()
+        values["traversal_config"] = self.traversal_config(**traversal_overrides)
         return values
 
 

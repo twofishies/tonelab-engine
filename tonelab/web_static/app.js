@@ -394,6 +394,7 @@ function traversalConfig() {
         recentTargetWindow: Number(byId("recent-window").value),
         longBranchPreference: Number(byId("long-preference").value),
         reverseOnly: byId("reverse-only").checked,
+        endless: byId("endless").checked,
     };
 }
 document.querySelectorAll("input[type=range]").forEach((input) => {
@@ -407,6 +408,7 @@ document.querySelectorAll("input[type=range]").forEach((input) => {
     refresh();
 });
 byId("reverse-only").addEventListener("change", () => player?.updateConfig(traversalConfig()));
+byId("endless").addEventListener("change", () => player?.updateConfig(traversalConfig()));
 byId("meter-alignment").addEventListener("change", () => {
     void rebuildGraphForMeterPreference();
 });

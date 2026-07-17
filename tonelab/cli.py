@@ -94,6 +94,7 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--cut-search-ms", type=float)
     render.add_argument("--maximum-entry-gain-db", type=float)
     render.add_argument("--allow-source-mismatch", action="store_true")
+    render.add_argument("--endless", action="store_true")
     render.add_argument("--force", action="store_true")
 
     make_plan_parser = subparsers.add_parser("make-plan", help="Create an abstract seeded beat/edge decision plan")
@@ -104,6 +105,7 @@ def _parser() -> argparse.ArgumentParser:
     duration_group.add_argument("--seconds", type=float)
     duration_group.add_argument("--minutes", type=float)
     make_plan_parser.add_argument("--seed", type=int, default=42)
+    make_plan_parser.add_argument("--endless", action="store_true")
     make_plan_parser.add_argument("--out", required=True)
     make_plan_parser.add_argument("--force", action="store_true")
 
@@ -237,6 +239,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 maximum_crossfade_ms=args.maximum_crossfade_ms,
                 cut_search_ms=args.cut_search_ms,
                 maximum_entry_gain_db=args.maximum_entry_gain_db,
+                endless=args.endless,
             ),
             allow_source_mismatch=args.allow_source_mismatch,
         )
@@ -265,7 +268,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         if errors:
             raise ValueError("Invalid linked artifacts: " + "; ".join(errors[:10]))
         duration_seconds = args.seconds if args.seconds is not None else args.minutes * 60.0
-        plan = make_plan(analysis, graph, duration_seconds, seed=args.seed, config=profile.traversal_config())
+        plan = make_plan(analysis, graph, duration_seconds, seed=args.seed, config=profile.traversal_config(endless=args.endless))
         plan["profile"] = profile.artifact_metadata()
         plan["created_utc"] = datetime.now(timezone.utc).isoformat()
         finalize_artifact(plan, "plan", PLAN_SCHEMA_VERSION)

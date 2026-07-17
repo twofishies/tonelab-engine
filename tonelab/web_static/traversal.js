@@ -5,6 +5,9 @@ export const defaultTraversalConfig = {
     recentTargetWindow: 16,
     longBranchPreference: 0.20,
     reverseOnly: false,
+    endless: false,
+    endlessLongBranchPreference: 1.0,
+    endlessLookbackBeats: 48,
 };
 export class PortableRng {
     static generatorName = "tonelab.xorshift32-v1";
@@ -81,6 +84,19 @@ export class TraversalSession {
         const fresh = available.filter((edge) => !this.recent.includes(edge.target));
         if (fresh.length)
             available = fresh;
+        const endlessAtEnd = this.config.endless && this.current >= beats.length - 1;
+        if (endlessAtEnd && !available.length) {
+            const lookback = Math.min(this.config.endlessLookbackBeats, this.current + 1);
+            const pool = [];
+            for (let nearby = this.current; nearby > this.current - lookback; nearby -= 1) {
+                for (const edge of this.jumps.get(nearby) ?? []) {
+                    if (edge.target < nearby && !this.recent.includes(edge.target))
+                        pool.push(edge);
+                }
+            }
+            if (pool.length)
+                available = pool;
+        }
         const probability = Math.min(this.config.maximumProbability, this.config.baseProbability + this.skippedOpportunities * this.config.probabilityRamp);
         const forced = this.current >= beats.length - 1;
         const takeJump = available.length > 0 && (forced || this.rng.random() < probability);
@@ -91,8 +107,9 @@ export class TraversalSession {
         if (takeJump) {
             const spans = available.map((candidate) => Math.abs(candidate.temporal_distance_beats ?? candidate.target - this.current));
             const maximumSpan = Math.max(...spans, 1);
+            const branchPref = endlessAtEnd ? this.config.endlessLongBranchPreference : this.config.longBranchPreference;
             const weights = available.map((candidate, index) => Math.max(1e-6, candidate.score)
-                * (1 + this.config.longBranchPreference * (spans[index] ?? 0) / maximumSpan));
+                * (1 + branchPref * (spans[index] ?? 0) / maximumSpan));
             const chosen = available[this.rng.weightedIndex(weights)];
             if (!chosen)
                 throw new Error("weighted edge selection failed");

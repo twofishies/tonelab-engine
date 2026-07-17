@@ -421,6 +421,7 @@ function traversalConfig(): TraversalConfig {
     recentTargetWindow: Number(byId<HTMLInputElement>("recent-window").value),
     longBranchPreference: Number(byId<HTMLInputElement>("long-preference").value),
     reverseOnly: byId<HTMLInputElement>("reverse-only").checked,
+    endless: byId<HTMLInputElement>("endless").checked,
   };
 }
 
@@ -434,6 +435,7 @@ document.querySelectorAll<HTMLInputElement>("input[type=range]").forEach((input)
   refresh();
 });
 byId<HTMLInputElement>("reverse-only").addEventListener("change", () => player?.updateConfig(traversalConfig()));
+byId<HTMLInputElement>("endless").addEventListener("change", () => player?.updateConfig(traversalConfig()));
 
 byId<HTMLInputElement>("meter-alignment").addEventListener("change", () => {
   void rebuildGraphForMeterPreference();

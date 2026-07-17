@@ -16,6 +16,9 @@ class TraversalConfig:
     maximum_probability: float = 0.75
     recent_target_window: int = 16
     long_branch_preference: float = 0.20
+    endless: bool = False
+    endless_long_branch_preference: float = 1.0
+    endless_lookback_beats: int = 48
 
 
 class PortableRng:
@@ -84,6 +87,16 @@ def make_plan(
         fresh = [edge for edge in available if int(edge["target"]) not in recent]
         if fresh:
             available = fresh
+        endless_at_end = config.endless and current >= len(beats) - 1
+        if endless_at_end and not available:
+            lookback = min(config.endless_lookback_beats, current + 1)
+            pool: list[dict[str, Any]] = []
+            for nearby in range(current, current - lookback, -1):
+                for edge in jumps.get(nearby, []):
+                    if int(edge["target"]) < nearby and int(edge["target"]) not in recent:
+                        pool.append(edge)
+            if pool:
+                available = pool
         probability = min(
             config.maximum_probability,
             config.base_probability + skipped_opportunities * config.probability_ramp,
@@ -105,9 +118,14 @@ def make_plan(
                 for edge in available
             ]
             maximum_span = max(max(spans), 1)
+            branch_pref = (
+                config.endless_long_branch_preference
+                if endless_at_end
+                else config.long_branch_preference
+            )
             weights = [
                 max(1e-6, float(edge["score"]))
-                * (1.0 + config.long_branch_preference * span / maximum_span)
+                * (1.0 + branch_pref * span / maximum_span)
                 for edge, span in zip(available, spans)
             ]
             chosen = available[rng.weighted_index(weights)]
@@ -177,6 +195,9 @@ def make_plan(
             "maximum_probability": config.maximum_probability,
             "recent_target_window": config.recent_target_window,
             "long_branch_preference": config.long_branch_preference,
+            "endless": config.endless,
+            "endless_long_branch_preference": config.endless_long_branch_preference,
+            "endless_lookback_beats": config.endless_lookback_beats,
         },
         "decisions": decisions,
     }
