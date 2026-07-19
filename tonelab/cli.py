@@ -58,6 +58,12 @@ def _parser() -> argparse.ArgumentParser:
     analyze.add_argument("--tempo", type=float, help="Force an exact BPM grid")
     analyze.add_argument("--meter", type=int, help="Force beats per bar (2-12)")
     analyze.add_argument("--first-downbeat", type=float, help="Assign the closest beat to this time in seconds")
+    analyze.add_argument(
+        "--local-meter",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable or disable local metre analysis (default: profile policy)",
+    )
     analyze.add_argument("--force", action="store_true")
 
     graph = subparsers.add_parser("build-graph", help="Build a scored beat-transition graph")
@@ -76,6 +82,7 @@ def _parser() -> argparse.ArgumentParser:
         type=float,
         help="0 ignores bar position; 1 requires the matched and target beats to share a bar position",
     )
+    graph.add_argument("--cross-region-penalty", type=float, help="Extra distance for jumps across rhythm regions")
     graph.add_argument("--force", action="store_true")
 
     render = subparsers.add_parser("render-remix", help="Render a seeded remix WAV and optional edit plan")
@@ -192,17 +199,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.command == "analyze":
         profile = load_profile(args.profile, args.config)
         ensure_output_available(args.out, force=args.force)
-        result = analyze_to_file(
-            args.input_audio,
-            args.out,
-            **profile.analysis_kwargs(
-                analysis_sample_rate=args.analysis_sample_rate,
-                rhythm_backend=args.rhythm_backend,
-                tempo=args.tempo,
-                meter=args.meter,
-                first_downbeat=args.first_downbeat,
-            ),
+        analysis_kwargs = profile.analysis_kwargs(
+            analysis_sample_rate=args.analysis_sample_rate,
+            rhythm_backend=args.rhythm_backend,
+            tempo=args.tempo,
+            meter=args.meter,
+            first_downbeat=args.first_downbeat,
         )
+        if args.local_meter is not None:
+            analysis_kwargs["local_meter"] = {**(analysis_kwargs.get("local_meter") or {}), "enabled": args.local_meter}
+        result = analyze_to_file(args.input_audio, args.out, **analysis_kwargs)
         print(json.dumps({"out": str(Path(args.out).resolve()), "beats": len(result["beats"]), "tempo": result["track"]["tempo"], "meter": result["track"]["meter"], "rhythm_backend": result["track"]["rhythm_backend"], "warnings": result["warnings"]}, indent=2))
     elif args.command == "build-graph":
         profile = load_profile(args.profile, args.config)
@@ -216,6 +222,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             reverse_only=args.reverse_only,
             allow_meter_mismatch=args.allow_meter_mismatch,
             meter_alignment_strength=args.meter_alignment_strength,
+            cross_region_penalty=args.cross_region_penalty,
         )
         result = build_graph_file(args.analysis, args.out, config)
         print(json.dumps({"out": str(Path(args.out).resolve()), **result["statistics"], "warnings": result["warnings"]}, indent=2))

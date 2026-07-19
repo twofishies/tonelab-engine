@@ -6,10 +6,12 @@ segments, extracts beat-synchronous musical descriptors, builds a graph of
 plausible non-sequential jumps, and renders deterministic remixes. It does not
 use Spotify, a cloud service, or a remote model.
 
-This is an honest Phase 1/2 MVP, not an Echo Nest clone. The rhythm tracker and
-bar inference are deliberately lightweight heuristics. The generated JSON
-keeps raw, human-readable features and records all graph tuning parameters so
-quality failures can be investigated rather than hidden.
+This is an honest Phase 1/2 MVP, not an Echo Nest clone. The rhythm tracker is
+a deliberately lightweight heuristic; bar structure comes from region-aware
+local metre analysis that reports its own ambiguity instead of forcing one time
+signature. The generated JSON keeps raw, human-readable features and records
+all graph tuning parameters so quality failures can be investigated rather than
+hidden.
 
 ## Setup
 
@@ -73,7 +75,20 @@ tonelab analyze song.wav --tempo 123 --meter 4 --first-downbeat 0.2786 \
 
 # Compare installed backends; unavailable optional packages are reported cleanly
 tonelab compare-rhythm song.wav --out rhythm-comparison.json
+
+# Local metre analysis is on by default; disable it to keep the legacy
+# single-metre bar projection
+tonelab analyze song.wav --no-local-meter --out analysis-legacy.json
 ```
+
+Analysis 1.2 tracks metre locally instead of assuming one time signature.
+Windowed multiband accent evidence is scored against simple and additive metre
+templates (for example `7 = 2+2+3`), then decoded into classified rhythm
+regions: `metered`, `ambiguous`, `polymetric`, or `metric_crossover`. Each beat
+carries its region and a confidence-scored `local_meter` projection;
+`beat_in_bar`/`bar_index` are `null` when no bar position is defensible, so
+ambiguity is reported rather than invented. Forcing `--meter` or
+`--first-downbeat` disables local metre analysis for that run.
 
 The built-in backend is always available. The optional madmom adapter uses its
 RNN downbeat activations and DBN decoder for 3/4 and 4/4; madmom is old and may
@@ -151,9 +166,14 @@ input PCM matches the fingerprint stored by analysis; the explicit
 or source substitutions.
 
 Useful graph controls include `--threshold`, `--target-branches`,
-`--min-separation`, `--reverse-only`, and `--meter-alignment-strength`. Strength
-`1` (default) requires the replacement and target to occupy the same beat in the
-bar; `0` ignores bar position, with intermediate values applying a preference.
+`--min-separation`, `--reverse-only`, `--meter-alignment-strength`, and
+`--cross-region-penalty`. Strength `1` (default) requires the replacement and
+target to occupy the same beat in the bar; `0` ignores bar position, with
+intermediate values applying a preference. With local metre data the strict
+rule becomes a confidence-aware compatibility score: uncertain or ambiguous
+beats are penalised gently toward neutral instead of being rejected, and only
+confidently incompatible positions are excluded. Jumps crossing rhythm-region
+boundaries pay the configurable cross-region penalty.
 The browser exposes the same control as **Match beat in bar** and rebuilds only
 the graph when it changes. With no explicit threshold, the builder chooses an
 auditable threshold that approaches
@@ -168,7 +188,9 @@ playable `source` and the evidence-bearing `matched_source`.
 
 - `analysis.json`: track metadata, bars, beats, optional tatums/sections,
   onset-bounded segments, raw beat descriptors, decoded-PCM fingerprint, and a
-  canonical semantic artifact ID.
+  canonical semantic artifact ID. Analysis 1.2 adds a `rhythm` block (pulse,
+  tactus hypotheses, windowed metre scores) plus classified `rhythm_regions`
+  and per-beat local metre projections.
 - `graph.json`: sequential edges, scored jump edges, formula/normalisation
   metadata, diagnostics, graph statistics, and its bound analysis artifact ID.
 - New analyses store versioned 80 ms entry/exit descriptors. Graph jump distance
@@ -180,8 +202,12 @@ playable `source` and the evidence-bearing `matched_source`.
   for golden tests and browser parity.
 - `remix.wav`: beat-synchronous local render with sample-contiguous sequential
   playback and adaptive equal-power treatment at discontinuous edges.
-- diagnostics: beat click track, waveform/beat plot, beat similarity matrix,
-  self-similarity plot, branch-distance histogram, and machine-readable report.
+- diagnostics: beat click track (with a distinct click for metrically
+  ambiguous beats), waveform/beat plot, beat similarity matrix,
+  self-similarity plot, branch-distance histogram, metre-posterior heatmap,
+  metre trajectories with region overlay and rhythmic novelty, per-band
+  support plot, and a machine-readable report including a rhythm-region
+  summary.
 - `auditions/`: selected or ranked context WAVs plus a canonical manifest with
   every score component and exact source ranges, and an editable five-point
   listening-ratings template bound to the manifest ID.

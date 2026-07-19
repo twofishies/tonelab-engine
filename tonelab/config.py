@@ -18,6 +18,24 @@ _SCHEMA: dict[str, Any] = {
     "analysis": {
         "sample_rate": int,
         "rhythm_backend": str,
+        "local_meter": {
+            "enabled": bool,
+            "band_edges_hz": list,
+            "short_window_pulses": int,
+            "long_window_pulses": int,
+            "window_hop_pulses": int,
+            "top_k": int,
+            "simple_cycles": list,
+            "additive_templates": list,
+            "complexity_penalty": (int, float),
+            "cycle_length_penalty": (int, float),
+            "transition_penalty": (int, float),
+            "min_region_pulses": int,
+            "crossover_margin": (int, float),
+            "ambiguity_threshold": (int, float),
+            "polymetric_support_threshold": (int, float),
+            "rhythm_novelty_weight": (int, float),
+        },
     },
     "similarity": {
         "whole_mix": (int, float),
@@ -47,6 +65,7 @@ _SCHEMA: dict[str, Any] = {
         "reverse_only": bool,
         "allow_meter_mismatch": bool,
         "meter_alignment_strength": (int, float),
+        "cross_region_penalty": (int, float),
     },
     "traversal": {
         "base_probability": (int, float),
@@ -107,6 +126,29 @@ def _merge(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _validate_local_meter(values: Mapping[str, Any]) -> None:
+    edges = values.get("band_edges_hz", [])
+    if not all(isinstance(edge, (int, float)) and edge > 0 for edge in edges):
+        raise ValueError("analysis.local_meter.band_edges_hz must contain positive numbers")
+    if list(edges) != sorted(float(edge) for edge in edges):
+        raise ValueError("analysis.local_meter.band_edges_hz must be strictly increasing")
+    if values.get("short_window_pulses", 1) < 4 or values.get("long_window_pulses", 4) < values.get("short_window_pulses", 4):
+        raise ValueError("analysis.local_meter windows must satisfy 4 <= short <= long")
+    if values.get("window_hop_pulses", 1) < 1 or values.get("top_k", 1) < 1 or values.get("min_region_pulses", 1) < 1:
+        raise ValueError("analysis.local_meter hop, top_k, and min_region_pulses must be positive")
+    if not all(isinstance(cycle, int) and cycle >= 2 for cycle in values.get("simple_cycles", [])):
+        raise ValueError("analysis.local_meter.simple_cycles must contain integers >= 2")
+    for template in values.get("additive_templates", []):
+        if not isinstance(template, str) or not all(part.isdigit() and int(part) >= 1 for part in template.split("+")):
+            raise ValueError(f"analysis.local_meter.additive_templates entry {template!r} is invalid")
+    for key in ("complexity_penalty", "cycle_length_penalty", "transition_penalty"):
+        if values.get(key, 0) < 0:
+            raise ValueError(f"analysis.local_meter.{key} cannot be negative")
+    for key in ("crossover_margin", "ambiguity_threshold", "polymetric_support_threshold", "rhythm_novelty_weight"):
+        if not 0 <= values.get(key, 0) <= 1:
+            raise ValueError(f"analysis.local_meter.{key} must be between 0 and 1")
+
+
 def _validate_values(data: Mapping[str, Any]) -> None:
     if data.get("schema_version") != PROFILE_SCHEMA_VERSION:
         raise ValueError(f"Unsupported profile schema_version: {data.get('schema_version')!r}")
@@ -119,6 +161,9 @@ def _validate_values(data: Mapping[str, Any]) -> None:
         raise ValueError("analysis.sample_rate must be at least 8000")
     if analysis["rhythm_backend"] not in {"builtin", "madmom", "essentia"}:
         raise ValueError("analysis.rhythm_backend must be builtin, madmom, or essentia")
+    local_meter = analysis.get("local_meter")
+    if local_meter is not None:
+        _validate_local_meter(local_meter)
     similarity = data["similarity"]
     for group in ("whole_weights", "boundary_weights"):
         values = [float(value) for value in similarity[group].values()]
@@ -134,6 +179,8 @@ def _validate_values(data: Mapping[str, Any]) -> None:
         raise ValueError("graph.target_suppression_radius cannot be negative")
     if not 0 <= graph["meter_alignment_strength"] <= 1:
         raise ValueError("graph.meter_alignment_strength must be between 0 and 1")
+    if graph.get("cross_region_penalty", 0) < 0:
+        raise ValueError("graph.cross_region_penalty cannot be negative")
     traversal = data["traversal"]
     if not 0 <= traversal["base_probability"] <= traversal["maximum_probability"] <= 1:
         raise ValueError("traversal probabilities must satisfy 0 <= base <= maximum <= 1")
@@ -198,6 +245,7 @@ class ResolvedProfile:
         result = {
             "analysis_sample_rate": values["sample_rate"],
             "rhythm_backend": values["rhythm_backend"],
+            "local_meter": values.get("local_meter"),
         }
         result.update({key: value for key, value in overrides.items() if value is not None})
         result["profile"] = self.artifact_metadata(("analysis",))

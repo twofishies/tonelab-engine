@@ -197,3 +197,50 @@ and retained five of five balanced graph-gate passes. A representative
 `10 S.M.L.mp3` 30-second render produced a valid linked plan with ten jumps; its
 recorded decisions confirm that each `matched_source` is skipped when its target
 is selected.
+
+## Completed workstream: local metre analysis (Analysis 1.2)
+
+Completed:
+
+- `local-multiband-meter-v1`: windowed multiband accent evidence over the
+  detected pulse grid, scored against explicit simple and additive metre
+  templates (for example `7 = 2+2+3`), with short/long-window folding,
+  repeatability weighting, and small complexity/cycle-length penalties;
+- Viterbi region decoding with an explicit ambiguous state and novelty-relaxed
+  transitions, producing `metered`, `ambiguous`, `polymetric`, and
+  `metric_crossover` regions with dominant/top-k hypotheses, margins, and
+  per-band support; related metric levels (half/double cycles) corroborate
+  rather than compete for the ambiguity margin;
+- per-beat `rhythm_region` plus nullable `local_meter` projections; legacy
+  `beat_in_bar`/`bar_index` follow the projection or become `null` — ambiguity
+  is stated rather than fabricated;
+- region-derived bars (`cycle_pulses`, `groups`, `start_pulse`) and a
+  rhythmic-novelty contribution to section detection;
+- Analysis schema 1.2.0 with full JSON-Schema and semantic validation of
+  regions, hypotheses, projections, and cross-references; 1.0/1.1 artifacts
+  remain readable and buildable;
+- `rhythm-compatibility-v1` in the similarity layer: a confidence-aware score
+  replacing the hard bar-position rule, shrinking toward neutral 0.5 under
+  uncertainty, hard-rejecting only confidently incompatible positions, and
+  recording per-edge compatibility components; legacy analyses keep the exact
+  historical rule;
+- a configurable `cross_region_penalty` for jumps spanning rhythm regions,
+  recorded in graph parameters with the compatibility model version;
+- profile keys (`analysis.local_meter`, `graph.cross_region_penalty`) across
+  all four built-in profiles, CLI `--local-meter/--no-local-meter` and
+  `--cross-region-penalty`, and automatic disablement under `--meter` or
+  `--first-downbeat` overrides with `analysis_config.local_meter.applied`
+  provenance;
+- diagnostics: metre-posterior heatmap, hypothesis trajectories with region
+  overlay and rhythmic novelty, per-band support plots, an ambiguous-beat
+  click, and rhythm-region summaries in the JSON report; benchmark meter gates
+  are now null-safe and prefer local projections;
+- eighteen regression tests covering steady/changing/unmetered synthetic
+  content, template parsing, every compatibility branch, distance integration,
+  profile validation, and enabled/disabled/overridden `analyze` paths. The
+  full suite passes (59 tests).
+
+Not yet done: fresh five-track corpus benchmarking with local metre enabled,
+and human listening validation of cross-region jump quality. Real-material
+region classifications should be reviewed before trusting `meter_summary` on
+weak-meter tracks.

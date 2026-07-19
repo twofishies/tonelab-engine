@@ -15,7 +15,8 @@ import os
 from jsonschema import Draft202012Validator
 
 
-ANALYSIS_SCHEMA_VERSION = "1.1.0"
+ANALYSIS_SCHEMA_VERSION = "1.2.0"
+ANALYSIS_SUPPORTED_VERSIONS = ("1.0.0", "1.1.0", "1.2.0")
 GRAPH_SCHEMA_VERSION = "1.2.0"
 PLAN_SCHEMA_VERSION = "1.1.0"
 # Kept as an import-compatible alias for the analysis modules.
@@ -164,6 +165,83 @@ def _timing_errors(items: Iterable[dict[str, Any]], label: str, track_duration: 
     return errors
 
 
+def _hypothesis_errors(hypothesis: Any, label: str) -> list[str]:
+    if hypothesis is None:
+        return []
+    if not isinstance(hypothesis, dict):
+        return [f"{label} is not an object"]
+    errors: list[str] = []
+    cycle = hypothesis.get("cycle_pulses")
+    groups = hypothesis.get("groups")
+    if not isinstance(cycle, int) or cycle < 2:
+        errors.append(f"{label} cycle_pulses must be an integer >= 2")
+    if not isinstance(groups, list) or not groups or any(not isinstance(g, int) or g < 1 for g in groups):
+        errors.append(f"{label} groups must be positive integers")
+    elif isinstance(cycle, int) and sum(groups) != cycle:
+        errors.append(f"{label} groups must sum to cycle_pulses")
+    phase = hypothesis.get("phase")
+    if not isinstance(phase, int) or phase < 0 or (isinstance(cycle, int) and cycle >= 2 and phase >= cycle):
+        errors.append(f"{label} phase must be an integer in [0, cycle_pulses)")
+    confidence = hypothesis.get("confidence")
+    if not isinstance(confidence, (int, float)) or not 0 <= float(confidence) <= 1:
+        errors.append(f"{label} confidence is outside [0,1]")
+    return errors
+
+
+def _rhythm_errors(value: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    regions = value.get("rhythm_regions")
+    rhythm = value.get("rhythm")
+    beats = value.get("beats", [])
+    if rhythm is not None:
+        if not isinstance(rhythm.get("pulse_bpm"), (int, float)) or not math.isfinite(float(rhythm.get("pulse_bpm", math.nan))):
+            errors.append("rhythm pulse_bpm is not finite")
+        for index, tactus in enumerate(rhythm.get("tactus_hypotheses", [])):
+            if not isinstance(tactus.get("confidence"), (int, float)) or not 0 <= float(tactus["confidence"]) <= 1:
+                errors.append(f"rhythm tactus hypothesis {index} confidence is outside [0,1]")
+    if regions is None:
+        return errors
+    if rhythm is None:
+        errors.append("rhythm_regions requires the rhythm block")
+    for index, region in enumerate(regions):
+        if region.get("index") != index:
+            errors.append(f"rhythm region {index} index field is inconsistent")
+        classification = region.get("classification")
+        if classification == "metered" and region.get("dominant_hypothesis") is None:
+            errors.append(f"rhythm region {index} is metered but has no dominant hypothesis")
+        if classification == "metric_crossover":
+            if not isinstance(region.get("boundary_uncertainty_seconds"), (int, float)):
+                errors.append(f"rhythm region {index} crossover is missing boundary_uncertainty_seconds")
+            for key in ("from_hypothesis", "to_hypothesis"):
+                errors.extend(_hypothesis_errors(region.get(key), f"rhythm region {index} {key}"))
+        errors.extend(_hypothesis_errors(region.get("dominant_hypothesis"), f"rhythm region {index} dominant hypothesis"))
+        for h_index, hypothesis in enumerate(region.get("hypotheses", [])):
+            errors.extend(_hypothesis_errors(hypothesis, f"rhythm region {index} hypothesis {h_index}"))
+    non_crossover = [region for region in regions if region.get("classification") != "metric_crossover"]
+    for left, right in zip(non_crossover[:-1], non_crossover[1:]):
+        if float(right.get("start", 0.0)) < float(left.get("start", 0.0)):
+            errors.append("rhythm regions are not ordered by start time")
+            break
+    region_count = len(regions)
+    for index, beat in enumerate(beats):
+        region_index = beat.get("rhythm_region")
+        if region_index is not None and (not isinstance(region_index, int) or region_index not in range(region_count)):
+            errors.append(f"beat {index} references invalid rhythm region {region_index}")
+        local = beat.get("local_meter")
+        if local is not None:
+            errors.extend(_hypothesis_errors({**local, "phase": local.get("phase", 0)}, f"beat {index} local_meter"))
+            position = local.get("position_in_cycle")
+            cycle = local.get("cycle_pulses")
+            if not isinstance(position, int) or (isinstance(cycle, int) and not 0 <= position < cycle):
+                errors.append(f"beat {index} local_meter position_in_cycle is out of range")
+            beat_in_bar = beat.get("beat_in_bar")
+            if beat_in_bar is not None and beat_in_bar != position:
+                errors.append(f"beat {index} beat_in_bar contradicts local_meter position_in_cycle")
+        elif beat.get("beat_in_bar") is None and beat.get("bar_index") is not None:
+            errors.append(f"beat {index} has a bar_index without a defensible beat_in_bar projection")
+    return errors
+
+
 def check_analysis(value: dict[str, Any]) -> list[str]:
     errors = _schema_errors(value, "analysis.schema.json")
     for key in ("schema_version", "track", "bars", "beats", "segments"):
@@ -240,7 +318,8 @@ def check_analysis(value: dict[str, Any]) -> list[str]:
         final_end = float(segments[-1]["start"]) + float(segments[-1]["duration"])
         if abs(final_end - track_duration) > gap_tolerance:
             errors.append("segments do not cover the track end")
-    if value.get("schema_version") == ANALYSIS_SCHEMA_VERSION:
+    errors.extend(_rhythm_errors(value))
+    if value.get("schema_version") in ("1.1.0", ANALYSIS_SCHEMA_VERSION):
         if value.get("artifact_type") != "analysis":
             errors.append("artifact_type must be analysis")
         identifier_error = artifact_id_error(value)

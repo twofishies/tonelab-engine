@@ -11,7 +11,13 @@ import numpy as np
 
 from . import __version__
 from .schema import GRAPH_SCHEMA_VERSION, check_analysis, finalize_artifact, read_json, write_json
-from .similarity import SimilarityConfig, distance_components, fit_stats, formula_metadata
+from .similarity import (
+    RHYTHM_COMPATIBILITY_VERSION,
+    SimilarityConfig,
+    distance_components,
+    fit_stats,
+    formula_metadata,
+)
 
 
 @dataclass(slots=True)
@@ -24,6 +30,7 @@ class GraphConfig:
     reverse_only: bool = False
     allow_meter_mismatch: bool = False
     meter_alignment_strength: float = 1.0
+    cross_region_penalty: float = 0.15
     similarity: SimilarityConfig = field(default_factory=SimilarityConfig)
     profile: dict[str, Any] | None = None
 
@@ -52,6 +59,7 @@ def _candidate_edges(beats: list[dict[str, Any]], config: GraphConfig) -> tuple[
                 stats,
                 allow_meter_mismatch=config.allow_meter_mismatch,
                 meter_alignment_strength=config.meter_alignment_strength,
+                cross_region_penalty=config.cross_region_penalty,
                 transition_left=beats[source],
                 config=config.similarity,
             )
@@ -208,6 +216,8 @@ def build_graph(analysis: dict[str, Any], config: GraphConfig | None = None) -> 
             "reverse_only": config.reverse_only,
             "allow_meter_mismatch": config.allow_meter_mismatch,
             "meter_alignment_strength": config.meter_alignment_strength,
+            "cross_region_penalty": config.cross_region_penalty,
+            "rhythm_compatibility_version": RHYTHM_COMPATIBILITY_VERSION,
         },
         "jump_semantics_version": "branch-before-matched-beat-v1",
         "similarity": {**formula_metadata(config.similarity), "normalisation_statistics": normalisation},

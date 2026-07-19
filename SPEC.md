@@ -22,6 +22,9 @@ Implementation note: the rhythm backend contract now supports `builtin`,
 optional madmom RNN+DBN downbeats, and optional Essentia multifeature beats, plus
 tempo/meter/first-downbeat overrides and backend comparison reports. Native
 madmom/Essentia quality still requires benchmarking in compatible environments.
+Analysis 1.2 adds windowed local metre analysis with classified rhythm regions
+and nullable per-beat bar projections (RHY-009 to RHY-012, section 7.2b);
+real-corpus benchmarking with local metre enabled remains outstanding.
 
 ## 1. Purpose
 
@@ -208,8 +211,26 @@ as the CLI and MUST NOT depend on private Python in-memory state.
   MUST be representable without preventing beat-based graph construction.
 - **RHY-008:** Tatums MAY be inferred subdivisions; inferred rather than detected
   tatums MUST be labelled and have appropriately reduced confidence.
-- **RHY-009:** A click-track command MUST render distinct downbeat and beat
-  clicks, optionally mixed with attenuated source audio.
+- **RHY-009:** Analysis 1.2 MUST support windowed local metre analysis over the
+  detected pulse grid: multiband accent evidence, explicit simple and additive
+  metre templates (for example `7 = 2+2+3`), per-window scored hypotheses, and
+  a decoded region segmentation classifying each span as `metered`,
+  `ambiguous`, `polymetric`, or `metric_crossover`.
+- **RHY-010:** Each beat MUST carry its region index and either a full local
+  metre projection (`cycle_pulses`, `groups`, `position_in_cycle`, `phase`,
+  `confidence`) or an explicit `null` when the region is ambiguous. The legacy
+  `beat_in_bar`/`bar_index` fields MUST agree with the projection when present
+  and MUST be `null` rather than fabricated when it is not.
+- **RHY-011:** Local metre analysis MUST be disabled automatically when the
+  user forces `--meter` or `--first-downbeat`, and MUST be independently
+  switchable via profile or `--local-meter/--no-local-meter`; the resolved
+  state MUST be recorded in `analysis_config.local_meter.applied`.
+- **RHY-012:** Related metric levels (half/double cycles) MUST corroborate
+  rather than compete: ambiguity margins are computed only against metrically
+  unrelated hypotheses.
+- **RHY-013:** A click-track command MUST render distinct downbeat and beat
+  clicks, optionally mixed with attenuated source audio. Beats with a `null`
+  bar projection use a distinct third click.
 
 ### 6.3 Segments and sections
 
@@ -284,6 +305,17 @@ as the CLI and MUST NOT depend on private Python in-memory state.
 - **SIM-005:** Same position in bar MUST be a hard default constraint. A stored
   meter-alignment strength from 0 (ignore position) to 1 (strict same position)
   MUST allow explicit relaxation; intermediate values apply a stored penalty.
+- **SIM-005b:** When local metre projections exist, the hard rule is replaced by
+  a confidence-aware compatibility score in `[0, 1]`: identical cycle/position
+  scores 1, related cycles aligned modulo the smaller cycle score high, group
+  starts score moderately, and unrelated off-positions score near zero. The
+  score MUST shrink toward a neutral 0.5 as the smaller local-metre confidence
+  decreases; ambiguous beats are neutral, never hard-rejected. Hard rejection
+  is permitted only when both beats are confident and the base score is very
+  low. Beats without projections MUST fall back to the SIM-005 rule, and the
+  compatibility model version MUST be recorded in graph parameters.
+- **SIM-005c:** Jumps whose endpoints lie in different rhythm regions MUST add
+  a stored, configurable `cross_region_penalty` to the whole-beat distance.
 - **SIM-006:** Default candidates MUST be separated by at least eight beats.
   Sequential edges are never jump candidates.
 - **SIM-007:** Target-neighbour suppression MUST retain only the best candidate
@@ -461,6 +493,23 @@ The existing 1.0 shape remains readable. Analysis 1.1 MUST add:
 - counters for fallbacks/empty intervals;
 - explicit meter state: `known`, `inferred`, `overridden`, or `unstable`.
 
+### 7.2b Analysis 1.2 additions
+
+Analysis 1.2 remains backward readable and MUST add, when local metre analysis
+is applied:
+
+- a `rhythm` block: `analysis_method`, `pulse_bpm`, scored `tactus_hypotheses`,
+  `meter_summary`, and per-window hypothesis scores with band support and
+  rhythmic novelty;
+- `rhythm_regions`: ordered, classified regions with dominant/top-k hypotheses,
+  confidence, margins, supporting bands, and crossover uncertainty bounds;
+- per-beat `rhythm_region` and nullable `local_meter` projections (RHY-010);
+- region-derived `bars` carrying `cycle_pulses`, `groups`, and `start_pulse`;
+- `track.meter_summary` and rhythm-novelty contributions in section records.
+
+Legacy analyses without these fields MUST continue to validate and to build
+graphs through the legacy meter rule.
+
 ### 7.3 Graph 1.1 and 1.2 additions
 
 Graph 1.1 MUST add:
@@ -476,6 +525,11 @@ Graph 1.2 adds `jump_semantics_version: branch-before-matched-beat-v1` and a
 required `matched_source` on jump edges. For an `N`-beat analysis it satisfies
 `matched_source = (source + 1) mod N`; meter compatibility and musical
 similarity use `matched_source`, while rendering cuts after `source`.
+
+Graphs built from Analysis 1.2 artifacts MUST additionally record
+`cross_region_penalty` and `rhythm_compatibility_version` in `parameters`, and
+jump components MUST expose the rhythm compatibility score, phase match,
+ambiguity flag, confidence, and applied cross-region penalty.
 
 ### 7.4 Plan 1.0
 

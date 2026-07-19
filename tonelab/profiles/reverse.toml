@@ -5,6 +5,24 @@ name = "reverse"
 sample_rate = 22050
 rhythm_backend = "builtin"
 
+[analysis.local_meter]
+enabled = true
+band_edges_hz = [140.0, 500.0, 2500.0]
+short_window_pulses = 20
+long_window_pulses = 48
+window_hop_pulses = 4
+top_k = 5
+simple_cycles = [2, 3, 4, 5, 6, 7, 8, 10, 12]
+additive_templates = ["2+2+3", "3+2+2", "4+3", "3+4", "3+2", "2+3", "3+3+2", "2+3+3", "3+2+3", "4+4+3+3+3+3"]
+complexity_penalty = 0.02
+cycle_length_penalty = 0.004
+transition_penalty = 0.35
+min_region_pulses = 16
+crossover_margin = 0.08
+ambiguity_threshold = 0.12
+polymetric_support_threshold = 0.75
+rhythm_novelty_weight = 0.35
+
 [similarity]
 whole_mix = 0.80
 boundary_mix = 0.20
@@ -32,6 +50,7 @@ target_suppression_radius = 2
 reverse_only = true
 allow_meter_mismatch = false
 meter_alignment_strength = 1.0
+cross_region_penalty = 0.15
 
 [traversal]
 base_probability = 0.12

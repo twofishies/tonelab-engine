@@ -82,11 +82,22 @@ def graph_quality_gates(analysis: dict[str, Any], graph: dict[str, Any]) -> dict
     meter = max(1, int(analysis["track"].get("meter", 4)))
     spans = [abs(int(edge["target"]) - int(edge.get("matched_source", edge["source"]))) for edge in jumps]
     sources = {int(edge["source"]) for edge in jumps}
-    invalid_meter = sum(
-        int(beats[int(edge.get("matched_source", edge["source"]))].get("beat_in_bar", -1))
-        != int(beats[int(edge["target"])].get("beat_in_bar", -2))
-        for edge in jumps
-    )
+    def _bar_position(beat: dict[str, Any]) -> int | None:
+        local = beat.get("local_meter")
+        if local is not None:
+            return int(local["position_in_cycle"])
+        position = beat.get("beat_in_bar")
+        return int(position) if position is not None else None
+
+    def _mismatch(edge: dict[str, Any]) -> bool:
+        left = _bar_position(beats[int(edge.get("matched_source", edge["source"]))])
+        right = _bar_position(beats[int(edge["target"])])
+        # Ambiguous beats cannot be counted as metric violations.
+        if left is None or right is None:
+            return False
+        return left != right
+
+    invalid_meter = sum(_mismatch(edge) for edge in jumps)
     radius = int(graph.get("parameters", {}).get("target_suppression_radius", 2))
     duplicate_neighbourhoods = 0
     by_source: dict[int, list[int]] = {}

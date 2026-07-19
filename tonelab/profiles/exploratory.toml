@@ -5,6 +5,24 @@ name = "exploratory"
 sample_rate = 22050
 rhythm_backend = "builtin"
 
+[analysis.local_meter]
+enabled = true
+band_edges_hz = [140.0, 500.0, 2500.0]
+short_window_pulses = 16
+long_window_pulses = 40
+window_hop_pulses = 4
+top_k = 5
+simple_cycles = [2, 3, 4, 5, 6, 7, 8, 10, 12]
+additive_templates = ["2+2+3", "3+2+2", "4+3", "3+4", "3+2", "2+3", "3+3+2", "2+3+3", "3+2+3", "4+4+3+3+3+3"]
+complexity_penalty = 0.02
+cycle_length_penalty = 0.004
+transition_penalty = 0.25
+min_region_pulses = 12
+crossover_margin = 0.10
+ambiguity_threshold = 0.10
+polymetric_support_threshold = 0.70
+rhythm_novelty_weight = 0.45
+
 [similarity]
 whole_mix = 0.85
 boundary_mix = 0.15
@@ -32,6 +50,7 @@ target_suppression_radius = 1
 reverse_only = false
 allow_meter_mismatch = true
 meter_alignment_strength = 0.25
+cross_region_penalty = 0.08
 
 [traversal]
 base_probability = 0.18

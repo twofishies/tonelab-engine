@@ -45,6 +45,9 @@ phase whose first beat has a repeatable onset accent. Ambiguous scores generate
 an `unstable_bar_estimation` warning. This is intentionally a degrade-gracefully
 heuristic: beat tracking remains useful even if meter labels are uncertain.
 Tatums are simple half-beat subdivisions and are marked with lower confidence.
+This single-metre path is now the fallback used when local metre analysis (next
+section) is disabled or overridden; otherwise bars and beat positions come from
+the region-aware projection.
 
 Rhythm detection is now a pluggable contract. `builtin` provides the dependency-
 light path above. Optional `madmom` uses `RNNDownBeatProcessor` followed by
@@ -60,6 +63,37 @@ override creates an exact constant-period grid, anchored at the requested first
 downbeat when supplied. Meter and downbeat overrides relabel that grid or the
 detected beats. Artifacts retain detected values/confidences, assigned beat/time,
 and override offsets, making manual correction reproducible.
+
+## Local metre analysis
+
+`tonelab/meter.py` (`local-multiband-meter-v1`) replaces the single global
+meter label with windowed local analysis over the detected pulse grid. It
+reuses the shared STFT frames to compute per-band spectral-flux onset
+envelopes (low/low-mid/mid/high/full), samples them into pulse-synchronous
+accent values, and scores every window against explicit metre templates:
+simple cycles (2, 3, 4, ...) and additive groupings such as `2+2+3`. Each
+template score folds short and long windows at every rotation, weighting
+match quality by cycle-to-cycle repeatability and by per-band accent variance,
+minus small complexity and cycle-length penalties.
+
+A Viterbi decode over template states plus an explicit ambiguous state turns
+window scores into contiguous regions; transition penalties relax near
+rhythmic-novelty peaks so genuine metre changes are cheap while noise-driven
+flips remain expensive. Regions are classified `metered`, `ambiguous`,
+`polymetric` (two unrelated cycles supported by different bands), or
+`metric_crossover` (a bounded uncertainty span between neighbouring metres).
+Related cycles (half/double bars) corroborate the same metre, so the ambiguity
+margin is computed only against metrically unrelated competitors.
+
+Each beat receives its region index and a nullable `local_meter` projection
+(cycle, groups, position, phase, confidence). The legacy `beat_in_bar` and
+`bar_index` fields are projected from that local cycle when defensible and are
+`null` otherwise — ambiguity is stated, never fabricated. Bars are rebuilt per
+region with `cycle_pulses`, `groups`, and `start_pulse`; window novelty also
+feeds section detection as a weighted rhythmic-novelty term. Explicit
+`--meter`/`--first-downbeat` overrides disable local metre analysis (recorded
+in `analysis_config.local_meter.applied`) because a forced grid would silently
+contradict it; `--no-local-meter` or the profile can disable it directly.
 
 ## Structural atomisation
 
@@ -133,6 +167,18 @@ ranking rather than inventing missing data.
 - `d_spectral` is robust RMS distance of centroid/bandwidth/rolloff/flatness.
 - meter position mismatch is rejected by default. With the explicit relaxed
   option it adds `0.35`, making it possible but intentionally expensive.
+- with Analysis 1.2 local metre projections, that hard rule is replaced by
+  `rhythm-compatibility-v1`: a confidence-aware score in `[0, 1]` where equal
+  cycle/position scores 1, related cycles aligned modulo the smaller cycle
+  score 0.7, shared group starts score moderately, and confident unrelated
+  off-positions approach 0. The score shrinks toward a neutral 0.5 as the
+  smaller of the two local-metre confidences falls, so ambiguous beats are
+  penalised gently instead of being hard-rejected; hard rejection requires
+  both beats confident (>= 0.5) with a base score <= 0.1. The penalty becomes
+  `meter_penalty * alignment_strength * (1 - compatibility)`, and jumps whose
+  endpoints lie in different rhythm regions add a configurable
+  `cross_region_penalty`. Legacy artifacts without projections keep the exact
+  historical rule.
 
 Median/IQR statistics are stored in `graph.json`; near-constant dimensions fall
 back to scale 1.0. Initial weights reflect the end goal: harmony and timbre
@@ -285,6 +331,13 @@ Diagnostics flag low median beat confidence, sparse graphs, excessive short
 jumps, unstable meter, and a coarse lyric-risk proxy (high mid-band modulation
 with low percussive onset contrast). The vocal proxy is only a warning—not a
 vocal detector.
+
+Analysis 1.2 artifacts additionally produce a metre-posterior heatmap, metre
+hypothesis trajectories with a classified region overlay and rhythmic-novelty
+track, and per-band support plots. The beat click track renders a distinct
+third click for beats whose bar projection is ambiguous, and the JSON report
+summarises every rhythm region with its classification, confidence, and
+dominant hypothesis.
 
 ## Risks and mitigation
 

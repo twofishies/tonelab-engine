@@ -152,6 +152,109 @@ def _robust_scalar_distance(left: float, right: float, scale: float) -> float:
     return float(np.clip(abs(left - right) / max(scale, 1e-6) / 4.0, 0.0, 1.0))
 
 
+RHYTHM_COMPATIBILITY_VERSION = "rhythm-compatibility-v1"
+
+# Base compatibility scores; explicit and inspectable rather than learned.
+_COMPAT_SAME_POSITION = 1.0
+_COMPAT_SAME_CYCLE_GROUP_START = 0.35
+_COMPAT_SAME_CYCLE_OTHER = 0.10
+_COMPAT_RELATED_ALIGNED = 0.70
+_COMPAT_RELATED_GROUP_START = 0.40
+_COMPAT_RELATED_OTHER = 0.10
+_COMPAT_UNRELATED_DOWNBEAT = 0.50
+_COMPAT_UNRELATED_GROUP_START = 0.30
+_COMPAT_UNRELATED_OTHER = 0.05
+_COMPAT_NEUTRAL = 0.50
+_COMPAT_HALF_AMBIGUOUS = 0.40
+_HARD_MISMATCH_CEILING = 0.10
+_CONFIDENT_LOCAL_METER = 0.50
+
+
+def _group_starts(groups: list[int]) -> set[int]:
+    starts, offset = set(), 0
+    for group in groups:
+        starts.add(offset)
+        offset += int(group)
+    return starts
+
+
+def rhythm_compatibility(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any] | None:
+    """Confidence-aware metric compatibility between two beats in [0, 1].
+
+    Returns ``None`` for legacy artifacts without local metre information so
+    the caller can fall back to the historical ``beat_in_bar`` rule. Ambiguity
+    is neutral (0.5): it neither hard-rejects nor pretends alignment. The
+    base score reflects cycle relation and phase, then shrinks toward neutral
+    as the smaller of the two local-metre confidences decreases.
+    """
+    if "local_meter" not in left or "local_meter" not in right:
+        return None
+    left_local, right_local = left.get("local_meter"), right.get("local_meter")
+    cross_region = left.get("rhythm_region") != right.get("rhythm_region")
+    if left_local is None and right_local is None:
+        return {
+            "score": _COMPAT_NEUTRAL,
+            "cycle_relation": "unknown",
+            "phase_match": 0.0,
+            "ambiguous": 1.0,
+            "confidence": 0.0,
+            "hard_mismatch": False,
+            "cross_region": cross_region,
+        }
+    if left_local is None or right_local is None:
+        return {
+            "score": _COMPAT_HALF_AMBIGUOUS,
+            "cycle_relation": "unknown",
+            "phase_match": 0.0,
+            "ambiguous": 1.0,
+            "confidence": 0.0,
+            "hard_mismatch": False,
+            "cross_region": cross_region,
+        }
+    left_cycle, right_cycle = int(left_local["cycle_pulses"]), int(right_local["cycle_pulses"])
+    left_position, right_position = int(left_local["position_in_cycle"]), int(right_local["position_in_cycle"])
+    left_starts = _group_starts(list(left_local["groups"]))
+    right_starts = _group_starts(list(right_local["groups"]))
+    both_group_starts = left_position in left_starts and right_position in right_starts
+    if left_cycle == right_cycle:
+        relation = "same"
+        if left_position == right_position:
+            base, phase_match = _COMPAT_SAME_POSITION, 1.0
+        elif both_group_starts:
+            base, phase_match = _COMPAT_SAME_CYCLE_GROUP_START, 0.0
+        else:
+            base, phase_match = _COMPAT_SAME_CYCLE_OTHER, 0.0
+    elif left_cycle % right_cycle == 0 or right_cycle % left_cycle == 0:
+        relation = "related"
+        smaller = min(left_cycle, right_cycle)
+        if left_position % smaller == right_position % smaller:
+            base, phase_match = _COMPAT_RELATED_ALIGNED, 1.0
+        elif both_group_starts:
+            base, phase_match = _COMPAT_RELATED_GROUP_START, 0.0
+        else:
+            base, phase_match = _COMPAT_RELATED_OTHER, 0.0
+    else:
+        relation = "unrelated"
+        if left_position == 0 and right_position == 0:
+            base, phase_match = _COMPAT_UNRELATED_DOWNBEAT, 1.0
+        elif both_group_starts:
+            base, phase_match = _COMPAT_UNRELATED_GROUP_START, 0.0
+        else:
+            base, phase_match = _COMPAT_UNRELATED_OTHER, 0.0
+    confidence = float(min(float(left_local["confidence"]), float(right_local["confidence"])))
+    score = _COMPAT_NEUTRAL + (base - _COMPAT_NEUTRAL) * confidence
+    hard_mismatch = base <= _HARD_MISMATCH_CEILING and confidence >= _CONFIDENT_LOCAL_METER
+    return {
+        "score": float(np.clip(score, 0.0, 1.0)),
+        "cycle_relation": relation,
+        "phase_match": phase_match,
+        "ambiguous": 0.0,
+        "confidence": confidence,
+        "hard_mismatch": hard_mismatch,
+        "cross_region": cross_region,
+    }
+
+
 def boundary_distance_components(
     left: dict[str, Any],
     right: dict[str, Any],
@@ -215,6 +318,7 @@ def distance_components(
     *,
     allow_meter_mismatch: bool = False,
     meter_alignment_strength: float = 1.0,
+    cross_region_penalty: float = 0.0,
     transition_left: dict[str, Any] | None = None,
     config: SimilarityConfig | None = None,
 ) -> dict[str, float]:
@@ -223,9 +327,29 @@ def distance_components(
         raise ValueError("meter_alignment_strength must be between 0 and 1")
     left_descriptor = left["descriptor"]
     right_descriptor = right["descriptor"]
-    meter_mismatch = int(left["beat_in_bar"]) != int(right["beat_in_bar"])
-    if meter_mismatch and not allow_meter_mismatch and meter_alignment_strength >= 1.0:
-        return {"total": float("inf")}
+    compatibility = rhythm_compatibility(left, right)
+    rhythm_components: dict[str, float] = {}
+    if compatibility is None:
+        # Legacy artifacts: historical hard bar-position rule.
+        meter_mismatch = int(left["beat_in_bar"]) != int(right["beat_in_bar"])
+        if meter_mismatch and not allow_meter_mismatch and meter_alignment_strength >= 1.0:
+            return {"total": float("inf"), "ineligible_reason": "meter_position_mismatch"}
+        meter_penalty = config.meter_penalty * meter_alignment_strength if meter_mismatch else 0.0
+        meter_alignment = 0.0 if meter_mismatch else 1.0
+        region_penalty = 0.0
+    else:
+        if compatibility["hard_mismatch"] and not allow_meter_mismatch and meter_alignment_strength >= 1.0:
+            return {"total": float("inf"), "ineligible_reason": "rhythm_incompatible"}
+        meter_penalty = config.meter_penalty * meter_alignment_strength * (1.0 - compatibility["score"])
+        meter_alignment = compatibility["score"]
+        region_penalty = cross_region_penalty if compatibility["cross_region"] else 0.0
+        rhythm_components = {
+            "rhythm_compatibility": compatibility["score"],
+            "rhythm_phase_match": compatibility["phase_match"],
+            "rhythm_ambiguous": compatibility["ambiguous"],
+            "rhythm_confidence": compatibility["confidence"],
+            "rhythm_cross_region_penalty": region_penalty,
+        }
     chroma = cosine_distance(np.asarray(left_descriptor["pitches"]), np.asarray(right_descriptor["pitches"]))
     timbre = _robust_vector_distance(
         np.asarray(left_descriptor["timbre"]), np.asarray(right_descriptor["timbre"]), stats.timbre_scale
@@ -253,7 +377,6 @@ def distance_components(
     spectral = _robust_vector_distance(
         np.asarray(left_descriptor["spectral"]), np.asarray(right_descriptor["spectral"]), stats.spectral_scale
     )
-    meter_penalty = config.meter_penalty * meter_alignment_strength if meter_mismatch else 0.0
     weights = config.whole_weights
     whole = (
         weights.chroma * chroma
@@ -263,6 +386,7 @@ def distance_components(
         + weights.context * context
         + weights.spectral * spectral
         + meter_penalty
+        + region_penalty
     )
     boundary = boundary_distance_components(transition_left or left, right, stats, config.boundary_weights)
     if boundary is None:
@@ -289,7 +413,8 @@ def distance_components(
         "context": context,
         "spectral": spectral,
         "meter_penalty": meter_penalty,
-        "meter_alignment": 0.0 if meter_mismatch else 1.0,
+        "meter_alignment": meter_alignment,
+        **rhythm_components,
         **boundary,
     }
 
@@ -312,6 +437,12 @@ def formula_metadata(config: SimilarityConfig | None = None) -> dict[str, Any]:
         "chroma": "cosine distance",
         "duration": "abs(log(duration ratio))/log(1.5), clipped to 1",
         "meter_penalty": config.meter_penalty,
+        "rhythm_compatibility": {
+            "version": RHYTHM_COMPATIBILITY_VERSION,
+            "rule": "meter_penalty * alignment_strength * (1 - compatibility); neutral 0.5 under ambiguity",
+            "hard_reject": "only when both beats are confident (>=0.5) and base compatibility <= 0.1",
+            "legacy_fallback": "beats without local_meter use the historical beat_in_bar rule",
+        },
     }
 
 
@@ -341,21 +472,25 @@ def compare_beats(
     )
     eligible = np.isfinite(components["total"])
     if not eligible:
-        components = {"total": None, "ineligible_reason": "meter_position_mismatch"}
+        components = {"total": None, "ineligible_reason": components.get("ineligible_reason", "meter_position_mismatch")}
+
+    def _endpoint(index: int) -> dict[str, Any]:
+        beat = beats[index]
+        endpoint = {
+            "index": index,
+            "start": beat["start"],
+            "bar_index": beat["bar_index"],
+            "beat_in_bar": beat["beat_in_bar"],
+        }
+        if "local_meter" in beat:
+            endpoint["local_meter"] = beat["local_meter"]
+            endpoint["rhythm_region"] = beat.get("rhythm_region")
+        return endpoint
+
     return {
         "analysis_artifact_id": analysis.get("artifact_id"),
-        "source": {
-            "index": source,
-            "start": beats[source]["start"],
-            "bar_index": beats[source]["bar_index"],
-            "beat_in_bar": beats[source]["beat_in_bar"],
-        },
-        "target": {
-            "index": target,
-            "start": beats[target]["start"],
-            "bar_index": beats[target]["bar_index"],
-            "beat_in_bar": beats[target]["beat_in_bar"],
-        },
+        "source": _endpoint(source),
+        "target": _endpoint(target),
         "components": components,
         "eligible": bool(eligible),
         "formula": formula_metadata(),
