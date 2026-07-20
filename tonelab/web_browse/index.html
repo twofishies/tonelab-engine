@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d1720">
+  <title>ToneLab Beat Explorer</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">TL</span><span>Beat Explorer</span></div>
+    <div class="top-status"><span class="pulse"></span><span>Runs on this computer</span></div>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">SORT &amp; FILTER YOUR ANALYSIS</p>
+        <h1 id="track-title">Choose a song to begin</h1>
+        <p id="track-subtitle">Every beat becomes one sortable, filterable row: loudness, dominant note, transients, spectral shape, and rhythm position.</p>
+      </div>
+      <div class="metrics" aria-label="Artifact summary">
+        <div><span id="metric-beats">—</span><small>beats</small></div>
+        <div><span id="metric-tempo">—</span><small>tempo</small></div>
+        <div><span id="metric-shown">—</span><small>shown</small></div>
+        <div><span id="metric-regions">—</span><small>rhythm regions</small></div>
+      </div>
+    </section>
+
+    <section class="audio-loader" aria-label="Choose a song">
+      <label class="audio-picker">
+        <span class="picker-icon">♪</span>
+        <span><strong>Choose an audio file</strong><small>MP3, WAV, FLAC or OGG · up to 512 MiB</small></span>
+        <input id="audio-file" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a">
+      </label>
+      <div id="analysis-state" class="analysis-state" data-state="idle" aria-live="polite">
+        <div><strong id="analysis-progress">Waiting for a song</strong><small id="analysis-detail">Analysis runs locally; no graph is built here.</small></div>
+        <progress id="analysis-meter" max="1" value="0"></progress>
+      </div>
+    </section>
+
+    <section class="timeline-panel panel">
+      <div class="panel-heading compact">
+        <div><p class="eyebrow">PLAYOUT</p><h2>Play the beats you've sorted &amp; filtered</h2><p id="sequence-summary">Load a track to build a playable sequence.</p></div>
+        <div class="transport">
+          <button id="direction-toggle" class="ghost-button" data-direction="forward" title="Toggle play direction">▶ Forward</button>
+          <button id="play-sequence" class="ghost-button primary" disabled>Play</button>
+          <button id="pause-sequence" class="ghost-button" disabled>Pause</button>
+          <button id="stop-sequence" class="ghost-button" disabled>Stop</button>
+          <button id="export-sequence" class="ghost-button" disabled title="Render the current sorted/filtered sequence to a WAV file">⭳ Export selection</button>
+        </div>
+      </div>
+      <div class="timeline-wrap">
+        <canvas id="timeline-canvas" height="120"></canvas>
+      </div>
+    </section>
+
+    <section class="filter-panel panel">
+      <div class="panel-heading compact">
+        <div><p class="eyebrow">FILTERS</p><h2>Narrow the beat list</h2></div>
+        <button id="reset-filters" class="ghost-button">Reset filters</button>
+      </div>
+      <div id="filter-grid" class="filter-grid">
+        <div class="empty-row">Load a track to filter its beats.</div>
+      </div>
+    </section>
+
+    <section class="table-panel panel">
+      <div class="panel-heading compact">
+        <div><p class="eyebrow">BEATS</p><h2>Click a column heading to sort</h2><p id="table-summary">The beat table appears here when your song is ready.</p></div>
+        <label class="check"><input id="preview-audio" type="checkbox"><span>Preview on row click</span></label>
+      </div>
+      <div class="table-scroll">
+        <table id="beat-table">
+          <thead id="beat-table-head"></thead>
+          <tbody id="beat-table-body"><tr><td class="empty-row">No track loaded.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="warnings panel">
+      <div><p class="eyebrow">TRACK NOTES</p><h2><span id="warning-count">0</span> things to know</h2></div>
+      <ul id="warning-list"><li>No track notes.</li></ul>
+    </section>
+  </main>
+  <footer>Your audio is processed locally and removed from the temporary workspace once analysis completes.</footer>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

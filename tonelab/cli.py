@@ -27,6 +27,7 @@ from .schema import (
     read_json,
     write_json,
 )
+from .browse import serve_browser
 from .serve import serve_visualizer
 from .similarity import compare_beats
 from .traversal import make_plan
@@ -170,6 +171,9 @@ def _parser() -> argparse.ArgumentParser:
 
     serve = subparsers.add_parser("serve", help="Serve the packaged browser visualiser on loopback")
     serve.add_argument("--port", type=int, default=8765)
+
+    browse = subparsers.add_parser("browse", help="Serve the Beat Explorer sort/filter table on loopback")
+    browse.add_argument("--port", type=int, default=8766)
 
     benchmark = subparsers.add_parser("benchmark", help="Run or resume the complete local sample-corpus benchmark")
     benchmark.add_argument("source_dir")
@@ -358,6 +362,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         if not 0 <= args.port <= 65535:
             raise ValueError("port must be between 0 and 65535")
         serve_visualizer(args.port)
+    elif args.command == "browse":
+        if not 0 <= args.port <= 65535:
+            raise ValueError("port must be between 0 and 65535")
+        serve_browser(args.port)
     elif args.command == "benchmark":
         profile = load_profile(args.profile, args.config)
         try:
